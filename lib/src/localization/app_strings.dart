@@ -878,6 +878,60 @@ class AppStrings {
         en: 'Failed to initialize local data: $error',
       );
 
+  String get libraryRecoveryInstructions => _text(
+        zhCn: '请先备份 rsstool 文件夹。修复或还原本地文件后，重试打开资料库。',
+        zhHant: '請先備份 rsstool 資料夾。修復或還原本機檔案後，重試開啟資料庫。',
+        en: 'Copy the rsstool folder to a safe location. Repair or restore the local files, then try opening the library again.',
+      );
+
+  String get retryLibraryLoad => _text(
+        zhCn: '重试打开资料库',
+        zhHant: '重試開啟資料庫',
+        en: 'Retry opening library',
+      );
+
+  String get manualBackupNotice => _text(
+        zhCn: '订阅和文章的自动上传已停用。你可以在账户设置中手动备份到云端或从云端恢复。',
+        zhHant: '訂閱與文章的自動上傳已停用。你可以在帳戶設定中手動備份到雲端或從雲端還原。',
+        en: 'Automatic uploads of subscriptions and articles have been turned off. Use Account Settings to back up or restore them manually.',
+      );
+
+  String get acknowledgeManualBackup => _text(
+        zhCn: '继续阅读',
+        zhHant: '繼續閱讀',
+        en: 'Continue reading',
+      );
+
+  String get manualBackupNoticeSaveFailed => _text(
+        zhCn: '无法保存设置，请重试。',
+        zhHant: '無法儲存設定，請重試。',
+        en: 'Could not save settings. Please try again.',
+      );
+
+  String get cloudBackupMissing => _text(
+        zhCn: '云端备份不存在或不完整。本地资料已保留。',
+        zhHant: '雲端備份不存在或不完整。本機資料已保留。',
+        en: 'The cloud backup is missing or incomplete. Your local library was kept.',
+      );
+
+  String get cloudRestoreLocalDataChanged => _text(
+        zhCn: '下载期间本地资料或设置发生变化。请重新发起恢复。',
+        zhHant: '下載期間本機資料或設定發生變更。請重新啟動還原。',
+        en: 'Your local library or settings changed during the download. Start the restore again.',
+      );
+
+  String get cloudRestoreConfirmation => _text(
+        zhCn: '此操作将用云端备份替换此设备上的订阅和文章，包括收藏和阅读状态。',
+        zhHant: '此操作將以雲端備份取代這台裝置上的訂閱與文章，包括收藏與閱讀狀態。',
+        en: 'This replaces the subscriptions and articles on this device, including bookmarks and read status, with the cloud backup.',
+      );
+
+  String get confirmCloudRestore => _text(
+        zhCn: '替换本地资料',
+        zhHant: '取代本機資料',
+        en: 'Replace local library',
+      );
+
   String get duplicateFeedAddress => _text(
         zhCn: '这个订阅地址已经存在',
         zhHant: '這個訂閱位址已經存在',
@@ -1222,14 +1276,14 @@ class AppStrings {
         en: 'Connected to: $endpoint',
       );
   String get accountCloudUploadAction => _text(
-        zhCn: '上传到折纸云',
-        zhHant: '上傳到折紙雲',
-        en: 'Upload to Origami Cloud',
+        zhCn: '备份到折纸云',
+        zhHant: '備份到折紙雲',
+        en: 'Back Up to Origami Cloud',
       );
   String get accountCloudDownloadAction => _text(
-        zhCn: '从折纸云下载',
-        zhHant: '從折紙雲下載',
-        en: 'Download from Origami Cloud',
+        zhCn: '从折纸云恢复',
+        zhHant: '從折紙雲還原',
+        en: 'Restore from Origami Cloud',
       );
   String get accountCloudStatusIdle => _text(
         zhCn: '还没有执行过手动同步。',

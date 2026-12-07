@@ -37,16 +37,13 @@ class ReaderController extends ChangeNotifier {
     required JsonStore store,
     required CloudServiceResolver cloudServiceResolver,
     required RssService rssService,
-    Duration contentAutoSyncDebounceDuration = const Duration(seconds: 15),
   })  : _store = store,
         _cloudServiceResolver = cloudServiceResolver,
-        _rssService = rssService,
-        _contentAutoSyncDebounceDuration = contentAutoSyncDebounceDuration;
+        _rssService = rssService;
 
   final JsonStore _store;
   final CloudServiceResolver _cloudServiceResolver;
   final RssService _rssService;
-  final Duration _contentAutoSyncDebounceDuration;
   late final AutoRefreshEngine _autoRefreshEngine = AutoRefreshEngine(
     store: _store,
     rssService: _rssService,
@@ -75,6 +72,8 @@ class ReaderController extends ChangeNotifier {
   String? _selectedArticleId;
   bool _showOnlyUnread = false;
   bool _isReady = false;
+  bool _isInitializing = false;
+  String? _libraryLoadError;
   bool _isBusy = false;
   bool _compactReaderOpen = false;
   AppRouteId _lastWorkspaceRoute = AppRouteId.allArticles;
@@ -85,10 +84,6 @@ class ReaderController extends ChangeNotifier {
   String? _statusMessage;
   final Set<String> _refreshingFeedIds = <String>{};
   bool _syncingPendingAccountState = false;
-  Timer? _contentCloudSyncDebounceTimer;
-  bool _contentCloudSyncPending = false;
-  bool _syncingContentCloudAutoSync = false;
-  bool _downloadingContentFromCloud = false;
 
   List<FeedSource> get feeds => _readonlyFeeds;
   List<Article> get articles => _readonlyArticles;
@@ -99,6 +94,7 @@ class ReaderController extends ChangeNotifier {
   String? get selectedArticleId => _selectedArticleId;
   bool get showOnlyUnread => _showOnlyUnread;
   bool get isReady => _isReady;
+  String? get libraryLoadError => _libraryLoadError;
   bool get isBusy => _isBusy;
   bool get compactReaderOpen => _compactReaderOpen;
   double get articleListPaneWidth => _articleListPaneWidth;
@@ -148,7 +144,7 @@ class ReaderController extends ChangeNotifier {
   PrivateCloudProtocol get privateCloudProtocol =>
       _settings.privateCloudProtocol;
   bool get cloudServiceEnabled => _settings.cloudServiceEnabled;
-  bool get cloudAutoSyncEnabled => _settings.cloudAutoSyncEnabled;
+  bool get showManualBackupNotice => _settings.cloudAutoSyncEnabled;
   String get privateCloudBaseUrl => _settings.privateCloudBaseUrl;
   String get privateCloudUsername => _settings.privateCloudUsername;
   String get privateCloudPassword => _settings.privateCloudPassword;
@@ -270,23 +266,50 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
+    if (_isReady || _isInitializing) {
+      return;
+    }
+    _isInitializing = true;
+    _libraryLoadError = null;
+    notifyListeners();
+    try {
+      if (!await _loadLibrary()) {
+        return;
+      }
+      _currentRoute = _settings.startupRoute;
+      _lastWorkspaceRoute = _currentRoute;
+      _activeSourceId = null;
+      await _loadUserState();
+      await _syncPendingAccountStateIfNeeded();
+    } catch (error) {
+      _errorMessage = _strings.initializationFailed(error);
+    } finally {
+      _isInitializing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> _loadLibrary() async {
     try {
       final PersistedReaderState persisted = await _store.load();
       _setFeeds(persisted.feeds, dirty: false);
       _setArticles(persisted.articles, dirty: false);
       _setSettings(persisted.settings, dirty: false);
       _clearDirtyFlags();
-      await _loadUserState();
-      await _syncPendingAccountStateIfNeeded();
-      _currentRoute = _settings.startupRoute;
-      _lastWorkspaceRoute = _currentRoute;
-      _activeSourceId = null;
-    } catch (error) {
-      _errorMessage = _strings.initializationFailed(error);
-    } finally {
       _isReady = true;
-      notifyListeners();
+      _libraryLoadError = null;
+      return true;
+    } catch (error) {
+      _recordLibraryLoadFailure(error);
+      return false;
     }
+  }
+
+  void _recordLibraryLoadFailure(Object error) {
+    _isReady = false;
+    _libraryLoadError = _strings.initializationFailed(
+      error is LibraryReadException ? error.fileName : 'rsstool',
+    );
   }
 
   void setCurrentRoute(AppRouteId route) {
@@ -334,11 +357,13 @@ class ReaderController extends ChangeNotifier {
   /// Android 后台 Worker 可能在独立 isolate 中已经把订阅和文章写回本地。
   /// 应用恢复到前台时，需要从持久化状态重新对账，而不是继续使用过期内存。
   Future<void> reloadPersistedState({bool notify = true}) async {
-    final PersistedReaderState persisted = await _store.load();
-    _setFeeds(persisted.feeds, dirty: false);
-    _setArticles(persisted.articles, dirty: false);
-    _setSettings(persisted.settings, dirty: false);
-    _clearDirtyFlags();
+    if (!_isReady || _isInitializing) {
+      return;
+    }
+    if (!await _loadLibrary()) {
+      notifyListeners();
+      return;
+    }
     await _loadUserState();
 
     if (_activeSourceId != null && _feedById(_activeSourceId) == null) {
@@ -575,21 +600,21 @@ class ReaderController extends ChangeNotifier {
   Future<void> setCloudServiceEnabled(bool value) async {
     _setSettings(_settings.copyWith(cloudServiceEnabled: value));
     await _persistSettings();
-    if (!value) {
-      _cancelContentAutoSync();
-      return;
-    }
-    _triggerContentAutoSyncIfPossible();
   }
 
-  Future<void> setCloudAutoSyncEnabled(bool value) async {
-    _setSettings(_settings.copyWith(cloudAutoSyncEnabled: value));
-    await _persistSettings();
-    if (!value) {
-      _cancelContentAutoSync();
+  Future<void> acknowledgeManualBackupNotice() async {
+    if (!_isReady || !showManualBackupNotice) {
       return;
     }
-    _triggerContentAutoSyncIfPossible();
+    final ReaderSettings next = _settings.copyWith(cloudAutoSyncEnabled: false);
+    try {
+      await _store.saveSettings(next);
+      _setSettings(next, dirty: false);
+      _errorMessage = null;
+    } catch (_) {
+      _errorMessage = _strings.manualBackupNoticeSaveFailed;
+    }
+    notifyListeners();
   }
 
   Future<void> setCloudContentModeSelection(CloudContentMode mode) async {
@@ -607,7 +632,6 @@ class ReaderController extends ChangeNotifier {
       ),
     );
     await _persistSettings();
-    _triggerContentAutoSyncIfPossible();
   }
 
   Future<void> setPrivateCloudProtocol(PrivateCloudProtocol protocol) async {
@@ -631,7 +655,6 @@ class ReaderController extends ChangeNotifier {
     );
     await _persistSettings();
     _triggerPendingAccountSyncIfPossible();
-    _triggerContentAutoSyncIfPossible();
   }
 
   Future<void> setAdvancedCloudModeEnabled(bool value) async {
@@ -747,9 +770,11 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> signOutUser() async {
+    if (!_isReady || _isBusy) {
+      return;
+    }
     _errorMessage = null;
     try {
-      _cancelContentAutoSync(resetPending: true);
       _currentUserSession = const CurrentUserSession.signedOut();
       _currentUser = null;
       await _store.clearCurrentUserSession();
@@ -816,8 +841,9 @@ class ReaderController extends ChangeNotifier {
   /// 账号资料自动补传只挂在“重新回到前台”这个自然事件上，
   /// 不做后台低频轮询，避免长期驻留重试。
   Future<void> handleAppResumed() async {
-    await _syncPendingAccountStateIfNeeded();
-    _triggerContentAutoSyncIfPossible(immediate: true);
+    if (_isReady) {
+      await _syncPendingAccountStateIfNeeded();
+    }
   }
 
   Future<void> pickAndSaveUserAvatar() async {
@@ -893,7 +919,6 @@ class ReaderController extends ChangeNotifier {
     await _runUserBusyTask(() async {
       await _uploadCurrentContentToCloud(
         profile,
-        includeAvatar: true,
         syncIdentityIfNeeded: usesPrivateIdentityCloud,
       );
       _currentUser = await _persistUserProfile(profile.copyWith(
@@ -905,7 +930,6 @@ class ReaderController extends ChangeNotifier {
         pendingCloudAvatarSync: false,
         updatedAt: DateTime.now(),
       ));
-      _contentCloudSyncPending = false;
       _statusMessage = _cloudUploadCompletedMessage;
     }, onCloudErrorFallback: _cloudUploadFailedMessage);
   }
@@ -927,7 +951,17 @@ class ReaderController extends ChangeNotifier {
     }
 
     await _runUserBusyTask(() async {
-      _downloadingContentFromCloud = true;
+      final ContentSyncService contentService = _contentSyncService;
+      final int feedsVersion = _feedsVersion;
+      final int articlesVersion = _articlesVersion;
+      final ReaderSettings settings = _settings;
+      bool canApplyRestore() =>
+          _isReady &&
+          feedsVersion == _feedsVersion &&
+          articlesVersion == _articlesVersion &&
+          identical(settings, _settings) &&
+          profile.identityCode == _currentUser?.identityCode;
+
       CloudUserLookupResult? identityResult;
       if (usesPrivateIdentityCloud) {
         identityResult =
@@ -936,23 +970,54 @@ class ReaderController extends ChangeNotifier {
           throw const CloudServiceException(CloudServiceErrorKind.notFound);
         }
       }
-      final Map<String, dynamic> feedsPayload =
-          await _contentSyncService.downloadFeeds(profile.identityCode);
-      final Map<String, dynamic> articlesPayload =
-          await _contentSyncService.downloadArticles(profile.identityCode);
+      final List<FeedSource> downloadedFeeds;
+      final List<Article> downloadedArticles;
+      try {
+        downloadedFeeds = _decodeCloudCollection(
+          await contentService.downloadFeeds(profile.identityCode),
+          profile.identityCode,
+          'feeds',
+          FeedSource.fromJson,
+        );
+        downloadedArticles = _decodeCloudCollection(
+          await contentService.downloadArticles(profile.identityCode),
+          profile.identityCode,
+          'articles',
+          Article.fromJson,
+        )..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt));
+        final Set<String> feedIds =
+            downloadedFeeds.map((FeedSource feed) => feed.id).toSet();
+        if (downloadedArticles
+            .any((Article article) => !feedIds.contains(article.sourceId))) {
+          throw const FormatException('Article refers to a missing subscription');
+        }
+      } on CloudServiceException catch (error) {
+        if (error.kind == CloudServiceErrorKind.notFound) {
+          _errorMessage = _strings.cloudBackupMissing;
+          return;
+        }
+        rethrow;
+      } on FormatException {
+        throw const CloudServiceException(CloudServiceErrorKind.invalidResponse);
+      } on TypeError {
+        throw const CloudServiceException(CloudServiceErrorKind.invalidResponse);
+      }
       final Uint8List? avatarBytes =
-          await _contentSyncService.downloadAvatar(profile.identityCode);
-
-      final List<FeedSource> downloadedFeeds =
-          _decodeCloudFeedsPayload(feedsPayload);
-      final List<Article> downloadedArticles =
-          _decodeCloudArticlesPayload(articlesPayload);
+          await contentService.downloadAvatar(profile.identityCode);
+      if (!canApplyRestore()) {
+        _errorMessage = _strings.cloudRestoreLocalDataChanged;
+        return;
+      }
       final UserProfile refreshedProfile =
           await _buildProfileWithDownloadedAvatar(
         profile,
         avatarBytes,
       );
 
+      if (!canApplyRestore()) {
+        _errorMessage = _strings.cloudRestoreLocalDataChanged;
+        return;
+      }
       _setFeeds(downloadedFeeds);
       _setArticles(downloadedArticles);
       await _persistAll();
@@ -968,10 +1033,8 @@ class ReaderController extends ChangeNotifier {
         pendingCloudAvatarSync: false,
         updatedAt: DateTime.now(),
       ));
-      _contentCloudSyncPending = false;
       _statusMessage = _cloudDownloadCompletedMessage;
     }, onCloudErrorFallback: _cloudDownloadFailedMessage);
-    _downloadingContentFromCloud = false;
   }
 
   Future<void> downloadCurrentUserFromOfficialCloud() {
@@ -1025,7 +1088,6 @@ class ReaderController extends ChangeNotifier {
         _activeSourceId = source.id;
         _currentRoute = AppRouteId.discoverAddSource;
         await _persistAll();
-        _markContentChangedForAutoSync();
         _statusMessage = _strings.addedFeed(source.title);
       },
     );
@@ -1079,13 +1141,15 @@ class ReaderController extends ChangeNotifier {
           return item.id == original.id ? nextSource : item;
         }).toList());
         await _persistAll();
-        _markContentChangedForAutoSync();
         _statusMessage = _strings.updatedFeed(nextSource.title);
       },
     );
   }
 
   Future<void> removeFeed(String sourceId) async {
+    if (!_isReady) {
+      return;
+    }
     final FeedSource? source = _feedById(sourceId);
     if (source == null) {
       return;
@@ -1104,12 +1168,14 @@ class ReaderController extends ChangeNotifier {
       _selectedArticleId = null;
     }
     await _persistAll();
-    _markContentChangedForAutoSync();
     _statusMessage = _strings.removedFeed(source.title);
     notifyListeners();
   }
 
   Future<void> moveFeed(int oldIndex, int newIndex) async {
+    if (!_isReady) {
+      return;
+    }
     if (oldIndex < 0 ||
         oldIndex >= _feeds.length ||
         newIndex < 0 ||
@@ -1129,7 +1195,6 @@ class ReaderController extends ChangeNotifier {
     nextFeeds.insert(newIndex, source);
     _setFeeds(nextFeeds);
     await _persistAll();
-    _markContentChangedForAutoSync();
   }
 
   Future<void> refreshAllFeeds() async {
@@ -1200,9 +1265,6 @@ class ReaderController extends ChangeNotifier {
           }
 
           await _persistAll();
-          if (successfulResults.isNotEmpty) {
-            _markContentChangedForAutoSync();
-          }
           _statusMessage = _strings.refreshedAllFeeds(candidates.length);
         } finally {
           for (final FeedSource source in candidates) {
@@ -1224,13 +1286,15 @@ class ReaderController extends ChangeNotifier {
       () async {
         await _refreshFeed(source);
         await _persistAll();
-        _markContentChangedForAutoSync();
         _statusMessage = _strings.refreshedFeed(source.title);
       },
     );
   }
 
   DateTime? nextAutoRefreshAt({DateTime? now}) {
+    if (!_isReady) {
+      return null;
+    }
     return _autoRefreshEngine.nextRefreshAt(
       settings: _settings,
       feeds: _feeds,
@@ -1239,6 +1303,9 @@ class ReaderController extends ChangeNotifier {
   }
 
   List<FeedSource> dueAutoRefreshFeeds({DateTime? now}) {
+    if (!_isReady) {
+      return const <FeedSource>[];
+    }
     return _autoRefreshEngine.dueFeeds(
       settings: _settings,
       feeds: _feeds,
@@ -1248,7 +1315,7 @@ class ReaderController extends ChangeNotifier {
 
   Future<AutoRefreshRunResult> refreshDueAutoRefreshFeeds(
       {DateTime? now}) async {
-    if (_isBusy) {
+    if (!_isReady || _isBusy) {
       return const AutoRefreshRunResult(
         attemptedCount: 0,
         refreshedCount: 0,
@@ -1256,16 +1323,23 @@ class ReaderController extends ChangeNotifier {
       );
     }
 
-    final AutoRefreshRunResult result =
-        await _autoRefreshEngine.refreshPersistedDueFeeds(now: now);
+    final AutoRefreshRunResult result;
+    try {
+      result = await _autoRefreshEngine.refreshPersistedDueFeeds(now: now);
+    } on LibraryReadException catch (error) {
+      _recordLibraryLoadFailure(error);
+      notifyListeners();
+      return const AutoRefreshRunResult(
+        attemptedCount: 0,
+        refreshedCount: 0,
+        sourceUpdates: <AutoRefreshSourceUpdate>[],
+      );
+    }
     if (result.attemptedCount == 0) {
       return result;
     }
 
     await reloadPersistedState();
-    if (result.refreshedCount > 0) {
-      _markContentChangedForAutoSync();
-    }
     return result;
   }
 
@@ -1485,12 +1559,14 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _replaceArticle(Article nextArticle) async {
+    if (!_isReady) {
+      return;
+    }
     _setArticles(_articles.map((Article item) {
       return item.id == nextArticle.id ? nextArticle : item;
     }).toList()
       ..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt)));
     await _persistAll();
-    _markContentChangedForAutoSync();
   }
 
   Future<void> _refreshFeed(FeedSource source) async {
@@ -1587,7 +1663,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _persistSettings() async {
-    if (_settingsDirty) {
+    if (_isReady && _settingsDirty) {
       await _store.saveSettings(_settings);
       _settingsDirty = false;
     }
@@ -1595,15 +1671,18 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _persistAll() async {
+    if (!_isReady) {
+      return;
+    }
     if (_feedsDirty) {
       await _store.saveFeeds(_feeds);
       _feedsDirty = false;
     }
-    if (_articlesDirty) {
+    if (_isReady && _articlesDirty) {
       await _store.saveArticles(_articles);
       _articlesDirty = false;
     }
-    if (_settingsDirty) {
+    if (_isReady && _settingsDirty) {
       await _store.saveSettings(_settings);
       _settingsDirty = false;
     }
@@ -1612,138 +1691,45 @@ class ReaderController extends ChangeNotifier {
 
   Future<void> _uploadCurrentContentToCloud(
     UserProfile profile, {
-    required bool includeAvatar,
     required bool syncIdentityIfNeeded,
   }) async {
+    final ContentSyncService contentService = _contentSyncService;
+    final List<FeedSource> feeds = _feeds;
+    final List<Article> articles = _articles;
     if (syncIdentityIfNeeded) {
+      final IdentitySyncService identityService = _identitySyncService;
       final CloudUserLookupResult userLookup =
-          await _identitySyncService.getUser(profile.identityCode);
+          await identityService.getUser(profile.identityCode);
       if (!userLookup.exists) {
-        await _identitySyncService.createUser(
+        await identityService.createUser(
           profile.identityCode,
           _normalizeCloudUserName(profile.displayName),
         );
       } else {
-        await _identitySyncService.updateUser(
+        await identityService.updateUser(
           profile.identityCode,
           _normalizeCloudUserName(profile.displayName),
         );
       }
     }
-    await _contentSyncService.uploadFeeds(
+    await contentService.uploadFeeds(
       profile.identityCode,
-      buildCloudFeedsPayload(profile.identityCode, _feeds),
+      buildCloudFeedsPayload(profile.identityCode, feeds),
     );
-    await _contentSyncService.uploadArticles(
+    await contentService.uploadArticles(
       profile.identityCode,
-      buildCloudArticlesPayload(profile.identityCode, _articles),
+      buildCloudArticlesPayload(profile.identityCode, articles),
     );
-    if (!includeAvatar || !profile.hasAvatar || profile.avatarPath == null) {
+    if (!profile.hasAvatar || profile.avatarPath == null) {
       return;
     }
     final File avatarFile = File(profile.avatarPath!);
     if (await avatarFile.exists()) {
-      await _contentSyncService.uploadAvatar(
+      await contentService.uploadAvatar(
         profile.identityCode,
         await avatarFile.readAsBytes(),
         'image/jpeg',
       );
-    }
-  }
-
-  void _markContentChangedForAutoSync() {
-    _contentCloudSyncPending = true;
-    _scheduleContentAutoSync();
-  }
-
-  void _triggerContentAutoSyncIfPossible({bool immediate = false}) {
-    if (!_contentCloudSyncPending) {
-      return;
-    }
-    _scheduleContentAutoSync(
-      delay: immediate ? Duration.zero : _contentAutoSyncDebounceDuration,
-    );
-  }
-
-  void _scheduleContentAutoSync({Duration? delay}) {
-    if (!_shouldAutoSyncContent()) {
-      return;
-    }
-    _contentCloudSyncDebounceTimer?.cancel();
-    _contentCloudSyncDebounceTimer = Timer(
-      delay ?? _contentAutoSyncDebounceDuration,
-      () => unawaited(_runContentAutoSyncUpload()),
-    );
-  }
-
-  void _cancelContentAutoSync({bool resetPending = false}) {
-    _contentCloudSyncDebounceTimer?.cancel();
-    _contentCloudSyncDebounceTimer = null;
-    if (resetPending) {
-      _contentCloudSyncPending = false;
-    }
-  }
-
-  bool _shouldAutoSyncContent() {
-    return _contentCloudSyncPending &&
-        !_downloadingContentFromCloud &&
-        !_syncingContentCloudAutoSync &&
-        !_syncingPendingAccountState &&
-        _currentUser != null &&
-        cloudServiceEnabled &&
-        cloudAutoSyncEnabled &&
-        _contentSyncService.isConfigured;
-  }
-
-  Future<void> _runContentAutoSyncUpload() async {
-    _contentCloudSyncDebounceTimer = null;
-    if (!_shouldAutoSyncContent()) {
-      return;
-    }
-    if (_isBusy) {
-      _scheduleContentAutoSync(delay: const Duration(seconds: 3));
-      return;
-    }
-
-    final UserProfile? profile = _currentUser;
-    if (profile == null) {
-      return;
-    }
-
-    _syncingContentCloudAutoSync = true;
-    try {
-      await _uploadCurrentContentToCloud(
-        profile,
-        includeAvatar: false,
-        syncIdentityIfNeeded: false,
-      );
-      _contentCloudSyncPending = false;
-      _currentUser = await _persistUserProfile(profile.copyWith(
-        lastCloudSyncAt: DateTime.now(),
-        lastCloudSyncStatus: CloudSyncStatus.synced,
-        lastCloudSyncMessage: _cloudContentAutoSyncCompletedMessage,
-      ));
-      _statusMessage = _cloudContentAutoSyncCompletedMessage;
-    } on CloudServiceException catch (error) {
-      final UserProfile? latest = _currentUser;
-      if (latest != null) {
-        _currentUser = await _persistUserProfile(latest.copyWith(
-          lastCloudSyncStatus: CloudSyncStatus.failed,
-          lastCloudSyncMessage: _cloudOperationMessage(
-            error,
-            fallback: _cloudContentAutoSyncFailedMessage,
-          ),
-        ));
-      }
-      _errorMessage = _cloudOperationMessage(
-        error,
-        fallback: _cloudContentAutoSyncFailedMessage,
-      );
-    } catch (error) {
-      _errorMessage = '$error';
-    } finally {
-      _syncingContentCloudAutoSync = false;
-      notifyListeners();
     }
   }
 
@@ -1761,16 +1747,13 @@ class ReaderController extends ChangeNotifier {
     _statusMessage = statusMessage;
   }
 
-  @override
-  void dispose() {
-    _cancelContentAutoSync();
-    super.dispose();
-  }
-
   Future<void> _runBusy(
     String status,
     Future<void> Function() action,
   ) async {
+    if (!_isReady) {
+      return;
+    }
     _errorMessage = null;
     _statusMessage = status;
     _isBusy = true;
@@ -1789,6 +1772,9 @@ class ReaderController extends ChangeNotifier {
     Future<void> Function() action, {
     String? onCloudErrorFallback,
   }) async {
+    if (!_isReady || _isBusy) {
+      return;
+    }
     _errorMessage = null;
     _isBusy = true;
     notifyListeners();
@@ -2110,21 +2096,6 @@ class ReaderController extends ChangeNotifier {
     return _strings.accountCloudUploadCompleted;
   }
 
-  String get _cloudContentAutoSyncCompletedMessage {
-    if (usesPrivateContentCloud) {
-      return _localizedCloudText(
-        zhHans: '订阅和文章已自动同步到个人云。',
-        zhHant: '訂閱和文章已自動同步到個人雲。',
-        en: 'Subscriptions and articles were synced to the personal cloud automatically.',
-      );
-    }
-    return _localizedCloudText(
-      zhHans: '订阅和文章已自动同步到折纸云。',
-      zhHant: '訂閱和文章已自動同步到摺紙雲。',
-      en: 'Subscriptions and articles were synced to Origami Cloud automatically.',
-    );
-  }
-
   String get _cloudUploadFailedMessage {
     if (usesPrivateContentCloud) {
       return _localizedCloudText(
@@ -2134,21 +2105,6 @@ class ReaderController extends ChangeNotifier {
       );
     }
     return _strings.accountCloudUploadFailed;
-  }
-
-  String get _cloudContentAutoSyncFailedMessage {
-    if (usesPrivateContentCloud) {
-      return _localizedCloudText(
-        zhHans: '自动同步到个人云失败了，本地内容没有丢失。',
-        zhHant: '自動同步到個人雲失敗了，本地內容沒有遺失。',
-        en: 'Automatic sync to the personal cloud failed. Local content was kept.',
-      );
-    }
-    return _localizedCloudText(
-      zhHans: '自动同步到折纸云失败了，本地内容没有丢失。',
-      zhHant: '自動同步到摺紙雲失敗了，本地內容沒有遺失。',
-      en: 'Automatic sync to Origami Cloud failed. Local content was kept.',
-    );
   }
 
   String get _cloudDownloadCompletedMessage {
@@ -2313,29 +2269,17 @@ class ReaderController extends ChangeNotifier {
     }
   }
 
-  List<FeedSource> _decodeCloudFeedsPayload(Map<String, dynamic> payload) {
-    final Object? rawFeeds = payload['feeds'];
-    if (rawFeeds is! List<dynamic>) {
-      return <FeedSource>[];
+  List<T> _decodeCloudCollection<T>(
+    Map<String, dynamic> payload,
+    String identityCode,
+    String key,
+    T Function(Map<String, dynamic>) decode,
+  ) {
+    if (payload.containsKey('identityCode') &&
+        payload['identityCode'] != identityCode) {
+      throw const FormatException('Backup belongs to a different account');
     }
-    return rawFeeds
-        .whereType<Map<dynamic, dynamic>>()
-        .map((Map<dynamic, dynamic> json) {
-      return FeedSource.fromJson(Map<String, dynamic>.from(json));
-    }).toList();
-  }
-
-  List<Article> _decodeCloudArticlesPayload(Map<String, dynamic> payload) {
-    final Object? rawArticles = payload['articles'];
-    if (rawArticles is! List<dynamic>) {
-      return <Article>[];
-    }
-    return rawArticles
-        .whereType<Map<dynamic, dynamic>>()
-        .map((Map<dynamic, dynamic> json) {
-      return Article.fromJson(Map<String, dynamic>.from(json));
-    }).toList()
-      ..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt));
+    return decodeLibraryCollection(payload[key], decode);
   }
 
   Future<UserProfile> _buildProfileWithDownloadedAvatar(

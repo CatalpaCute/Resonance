@@ -1,0 +1,32 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  flutter-checks:
+    name: Flutter checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - if: runner.os == 'Linux'
+        run: dart analyze --fatal-infos
+      - if: runner.os == 'Linux'
+        run: flutter test --no-pub
+      - if: runner.os == 'Windows'
+        run: flutter test --no-pub test/json_store_user_test.dart

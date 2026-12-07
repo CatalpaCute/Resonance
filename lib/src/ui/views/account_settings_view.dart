@@ -344,27 +344,6 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      _cloudAutoSyncLabel(context),
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                  ),
-                  Switch(
-                    value: controller.cloudAutoSyncEnabled,
-                    onChanged:
-                        controller.isBusy || !controller.cloudServiceEnabled
-                            ? null
-                            : (bool value) =>
-                                controller.setCloudAutoSyncEnabled(value),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
               if (controller.cloudServiceEnabled)
                 Wrap(
                   spacing: 12,
@@ -382,7 +361,7 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
                       onPressed: controller.isBusy ||
                               !controller.isContentCloudConfigured
                           ? null
-                          : () => controller.downloadCurrentUserFromCloud(),
+                          : () => _confirmCloudRestore(context),
                       icon: const Icon(Icons.cloud_download_rounded),
                       label: Text(_cloudDownloadActionLabel(context)),
                     ),
@@ -402,6 +381,30 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
         ),
       ],
     );
+  }
+
+  Future<void> _confirmCloudRestore(BuildContext context) async {
+    final AppStrings strings = context.strings;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: Text(_cloudDownloadActionLabel(context)),
+        content: Text(strings.cloudRestoreConfirmation),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(strings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(strings.confirmCloudRestore),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await controller.downloadCurrentUserFromCloud();
+    }
   }
 
   Widget _buildAccountHeader(BuildContext context, UserProfile profile) {
@@ -858,9 +861,9 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
     return controller.usesPrivateContentCloud
         ? _localizedText(
             context,
-            zhHans: '上传到个人云',
-            zhHant: '上傳到個人雲',
-            en: 'Upload to Personal Cloud',
+            zhHans: '备份到个人云',
+            zhHant: '備份到個人雲',
+            en: 'Back Up to Personal Cloud',
           )
         : context.strings.accountCloudUploadAction;
   }
@@ -869,9 +872,9 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
     return controller.usesPrivateContentCloud
         ? _localizedText(
             context,
-            zhHans: '从个人云下载',
-            zhHant: '從個人雲下載',
-            en: 'Download from Personal Cloud',
+            zhHans: '从个人云恢复',
+            zhHant: '從個人雲還原',
+            en: 'Restore from Personal Cloud',
           )
         : context.strings.accountCloudDownloadAction;
   }
@@ -882,15 +885,6 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
       zhHans: '启用云服务',
       zhHant: '啟用雲服務',
       en: 'Enable Cloud Services',
-    );
-  }
-
-  String _cloudAutoSyncLabel(BuildContext context) {
-    return _localizedText(
-      context,
-      zhHans: '自动同步',
-      zhHant: '自動同步',
-      en: 'Auto Sync',
     );
   }
 

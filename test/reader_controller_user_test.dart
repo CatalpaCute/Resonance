@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsstool/src/models/article.dart';
 import 'package:rsstool/src/models/feed_source.dart';
+import 'package:rsstool/src/models/reader_settings.dart';
 import 'package:rsstool/src/models/user_profile.dart';
 import 'package:rsstool/src/services/cloud_service_router.dart';
 import 'package:rsstool/src/services/json_store.dart';
@@ -31,7 +32,6 @@ void main() {
           officialCloudService: cloudService,
         ),
         rssService: RssService(),
-        contentAutoSyncDebounceDuration: const Duration(milliseconds: 20),
       );
       await controller.initialize();
     });
@@ -255,8 +255,13 @@ void main() {
       expect(persisted.articles.first.id, 'article_cloud');
     });
 
-    test('debounces content auto sync into a single upload', () async {
+    test('legacy automatic uploads become a one-time manual backup notice',
+        () async {
       cloudService.usersByIdentityCode['AbCd1234EfGh56'] = 'Cloud Catal';
+      await store.saveSettings(ReaderSettings.defaults.copyWith(
+        cloudServiceEnabled: true,
+        cloudAutoSyncEnabled: true,
+      ));
       await store.saveFeeds(<FeedSource>[
         FeedSource(
           id: 'feed_1',
@@ -283,49 +288,103 @@ void main() {
       await controller.reloadPersistedState();
       await controller.signInWithIdentityCode('AbCd1234EfGh56');
       await controller.setCloudServiceEnabled(true);
-      await controller.setCloudAutoSyncEnabled(true);
-
+      expect(controller.showManualBackupNotice, isTrue);
       await controller.toggleStarred(controller.articles.first);
-      await controller.toggleSavedForLater(controller.articles.first);
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await controller.handleAppResumed();
 
+      expect(cloudService.uploadLog, isEmpty);
+      expect((await store.load()).articles.single.starred, isTrue);
+      await controller.acknowledgeManualBackupNotice();
+      await controller.reloadPersistedState();
+      expect(controller.showManualBackupNotice, isFalse);
+      expect((await store.load()).settings.cloudAutoSyncEnabled, isFalse);
+
+      await controller.uploadCurrentUserToCloud();
       expect(cloudService.uploadLog, <String>['feeds', 'articles']);
     });
 
-    test('does not auto sync content while the auto-sync switch is off',
+    for (final String failure in <String>[
+      'missing',
+      'missing key',
+      'invalid record'
+    ]) {
+      test('keeps the local library when cloud articles are $failure',
+          () async {
+        const String identity = 'AbCd1234EfGh56';
+        cloudService.usersByIdentityCode[identity] = 'Cloud Catal';
+        cloudService.feedsByIdentityCode[identity] = <String, dynamic>{
+          'feeds': <Object>[],
+        };
+        if (failure != 'missing') {
+          cloudService.articlesByIdentityCode[identity] =
+              failure == 'missing key'
+                  ? <String, dynamic>{}
+                  : <String, dynamic>{
+                      'articles': <Object>[42]
+                    };
+        }
+        await store.saveFeeds(<FeedSource>[
+          FeedSource(
+            id: 'feed_1',
+            title: 'Feed One',
+            url: 'https://example.com/rss.xml',
+            enabled: true,
+            autoRefreshEnabled: false,
+            notificationEnabled: false,
+            autoRefreshIntervalMinutes: 60,
+          ),
+        ]);
+        await store.saveArticles(<Article>[
+          Article(
+            id: 'article_1',
+            sourceId: 'feed_1',
+            title: 'Article One',
+            publishedAt: DateTime.parse('2026-05-18T12:00:00Z'),
+            url: 'https://example.com/article-1',
+            readState: ArticleReadState.unread,
+            starred: false,
+            savedForLater: false,
+          ),
+        ]);
+        await controller.reloadPersistedState();
+        await controller.signInWithIdentityCode(identity);
+        await controller.setCloudServiceEnabled(true);
+        await controller.toggleStarred(controller.articles.single);
+
+        await controller.downloadCurrentUserFromCloud();
+
+        expect(controller.errorMessage, isNotNull);
+        expect(controller.feeds.single.id, 'feed_1');
+        expect(controller.articles.single.starred, isTrue);
+        final PersistedReaderState persisted = await store.load();
+        expect(persisted.feeds.single.id, 'feed_1');
+        expect(persisted.articles.single.starred, isTrue);
+      });
+    }
+
+    test('blocks writes on a failed reload until the library can be read',
         () async {
-      cloudService.usersByIdentityCode['AbCd1234EfGh56'] = 'Cloud Catal';
-      await store.saveFeeds(<FeedSource>[
-        FeedSource(
-          id: 'feed_1',
-          title: 'Feed One',
-          url: 'https://example.com/rss.xml',
-          enabled: true,
-          autoRefreshEnabled: false,
-          notificationEnabled: false,
-          autoRefreshIntervalMinutes: 60,
-        ),
-      ]);
-      await store.saveArticles(<Article>[
-        Article(
-          id: 'article_1',
-          sourceId: 'feed_1',
-          title: 'Article One',
-          publishedAt: DateTime.parse('2026-05-18T12:00:00Z'),
-          url: 'https://example.com/article-1',
-          readState: ArticleReadState.unread,
-          starred: false,
-          savedForLater: false,
-        ),
-      ]);
+      final File articles = File(
+        '${documentsDir.path}/rsstool/articles.json',
+      );
+      await articles.writeAsString('[{"id":"truncated"');
       await controller.reloadPersistedState();
-      await controller.signInWithIdentityCode('AbCd1234EfGh56');
+      expect(controller.isReady, isFalse);
+      expect(controller.libraryLoadError, contains('articles.json'));
+
       await controller.setCloudServiceEnabled(true);
+      await controller.refreshDueAutoRefreshFeeds();
+      expect(await articles.readAsString(), '[{"id":"truncated"');
+      expect(
+          (await File('${documentsDir.path}/rsstool/reader_settings.json')
+              .exists()),
+          isFalse);
 
-      await controller.toggleStarred(controller.articles.first);
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-
-      expect(cloudService.uploadLog, isEmpty);
+      await articles.writeAsString('[]');
+      await controller.initialize();
+      expect(controller.isReady, isTrue);
+      expect(controller.libraryLoadError, isNull);
+      expect(controller.settings.cloudServiceEnabled, isFalse);
     });
   });
 }

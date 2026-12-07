@@ -121,11 +121,63 @@ class _ReaderAppState extends State<ReaderApp> {
                 }
                 return child ?? const SizedBox.shrink();
               },
-              home: ReaderHome(controller: controller),
+              home: !controller.isReady || controller.showManualBackupNotice
+                  ? _LibraryStartupView(controller: controller)
+                  : ReaderHome(controller: controller),
             );
           },
         );
       },
+    );
+  }
+}
+
+class _LibraryStartupView extends StatelessWidget {
+  const _LibraryStartupView({required this.controller});
+
+  final ReaderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppStrings strings = context.strings;
+    final String? loadError = controller.libraryLoadError;
+    final bool isReady = controller.isReady;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (loadError != null) ...<Widget>[
+                    Text(loadError, style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 12),
+                    Text(strings.libraryRecoveryInstructions),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: controller.initialize,
+                      child: Text(strings.retryLibraryLoad),
+                    ),
+                  ] else if (isReady) ...<Widget>[
+                    Text(strings.manualBackupNotice),
+                    if (controller.errorMessage case final String error)
+                      Text(error),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: controller.acknowledgeManualBackupNotice,
+                      child: Text(strings.acknowledgeManualBackup),
+                    ),
+                  ] else
+                    const CircularProgressIndicator(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

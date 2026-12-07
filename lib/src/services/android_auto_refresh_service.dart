@@ -97,7 +97,7 @@ class AndroidAutoRefreshService with WidgetsBindingObserver {
     }
     _lastSchedulingSignature = schedulingSignature;
 
-    if (!controller.settings.autoRefreshEnabled) {
+    if (!controller.isReady || !controller.settings.autoRefreshEnabled) {
       _foregroundTimer?.cancel();
       _foregroundTimer = null;
       await AndroidAutoRefreshScheduler.cancelSchedule();

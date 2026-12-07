@@ -62,6 +62,20 @@ void main() {
       );
     });
 
+    test('404 on a required collection does not produce an empty backup', () async {
+      const String identityCode = 'AbCd1234EfGh56';
+      final Matcher missing = throwsA(
+        isA<CloudServiceException>().having(
+          (CloudServiceException error) => error.kind,
+          'kind',
+          CloudServiceErrorKind.notFound,
+        ),
+      );
+      await expectLater(contentService.downloadFeeds(identityCode), missing);
+      await expectLater(contentService.downloadArticles(identityCode), missing);
+      expect(await contentService.downloadAvatar(identityCode), isNull);
+    });
+
     test('uploads and downloads feeds, articles, and avatar', () async {
       const String identityCode = 'AbCd1234EfGh56';
       final Map<String, dynamic> feedsPayload = buildPrivateCloudFeedsPayload(

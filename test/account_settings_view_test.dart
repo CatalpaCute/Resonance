@@ -87,7 +87,7 @@ void main() {
       expect(find.text('Resonance Account'), findsOneWidget);
       expect(find.text('Personal Info'), findsOneWidget);
       expect(find.text('Cloud Services'), findsOneWidget);
-      expect(find.text('Auto Sync'), findsOneWidget);
+      expect(find.text('Auto Sync'), findsNothing);
       expect(find.text('Sign Out'), findsOneWidget);
       expect(find.text('AbCd1234EfGh56'), findsAtLeastNWidgets(1));
       expect(
@@ -96,13 +96,13 @@ void main() {
         ),
         findsNothing,
       );
-      expect(find.text('Upload to Origami Cloud'), findsNothing);
-      expect(find.text('Download from Origami Cloud'), findsNothing);
+      expect(find.text('Back Up to Origami Cloud'), findsNothing);
+      expect(find.text('Restore from Origami Cloud'), findsNothing);
       expect(find.text('Current connection: Origami Cloud'), findsOneWidget);
     });
 
     testWidgets(
-        'shows upload and download actions after enabling cloud service',
+        'offers manual backup and asks before replacing the local library',
         (WidgetTester tester) async {
       cloudService.usersByIdentityCode['AbCd1234EfGh56'] = 'Cloud Catal';
       await tester.runAsync(() async {
@@ -118,11 +118,21 @@ void main() {
       await tester.pumpWidget(_buildHarness(controller: controller));
       await tester.pump();
 
-      expect(find.text('Upload to Origami Cloud'), findsOneWidget);
-      expect(find.text('Download from Origami Cloud'), findsOneWidget);
-      expect(find.text('Auto Sync'), findsOneWidget);
+      expect(find.text('Back Up to Origami Cloud'), findsOneWidget);
+      expect(find.text('Restore from Origami Cloud'), findsOneWidget);
+      expect(find.text('Auto Sync'), findsNothing);
       expect(find.text('Current connection: Origami Cloud'), findsOneWidget);
       expect(find.textContaining('provided by CzWorks'), findsNothing);
+
+      final Finder restore = find.text('Restore from Origami Cloud');
+      await tester.ensureVisible(restore);
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Replace local library'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(controller.errorMessage, isNull);
     });
 
     test('switches the cloud type label and persists the selection', () async {
@@ -167,8 +177,8 @@ void main() {
       expect(find.text('Current connection: Personal Cloud'), findsOneWidget);
       expect(find.text('Server'), findsOneWidget);
       expect(find.textContaining('WebDAV'), findsOneWidget);
-      expect(find.text('Upload to Personal Cloud'), findsOneWidget);
-      expect(find.text('Download from Personal Cloud'), findsOneWidget);
+      expect(find.text('Back Up to Personal Cloud'), findsOneWidget);
+      expect(find.text('Restore from Personal Cloud'), findsOneWidget);
     });
 
     testWidgets('disables cloud sign-in actions when endpoint is not injected',

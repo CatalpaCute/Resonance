@@ -382,10 +382,11 @@ class AutoRefreshEngine {
       }
     }
 
-    // 6. Save all final state to disk once
-    await _store.saveFeeds(feeds);
-    await _store.saveArticles(articles);
-    await _store.saveSettings(state.settings);
+    // Failed attempts were already recorded. Refresh never owns settings.
+    if (updatedSources.isNotEmpty) {
+      await _store.saveFeeds(feeds);
+      await _store.saveArticles(articles);
+    }
 
     return AutoRefreshRunResult(
       attemptedCount: attempts.length,

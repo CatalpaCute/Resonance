@@ -21,6 +21,15 @@ class PersistedReaderState {
   final ReaderSettings settings;
 }
 
+class LibraryReadException implements Exception {
+  const LibraryReadException(this.fileName);
+
+  final String fileName;
+
+  @override
+  String toString() => 'Cannot load rsstool/$fileName';
+}
+
 class JsonStore {
   JsonStore({
     Future<Directory> Function()? documentsDirectoryResolver,
@@ -40,20 +49,17 @@ class JsonStore {
 
   Future<PersistedReaderState> load() async {
     final Directory root = await _ensureRoot();
-    final List<FeedSource> feeds = await _readListFile<FeedSource>(
-      File(_path(root, _feedsFileName)),
-      (Map<String, dynamic> json) => FeedSource.fromJson(json),
-    );
-    final List<Article> articles = await _readListFile<Article>(
-      File(_path(root, _articlesFileName)),
-      (Map<String, dynamic> json) => Article.fromJson(json),
-    );
-    final ReaderSettings settings =
-        await _readSettings(File(_path(root, _settingsFileName)));
     return PersistedReaderState(
-      feeds: feeds,
-      articles: articles,
-      settings: settings,
+      feeds: await _readLibraryFile(root, _feedsFileName, <FeedSource>[],
+          (Object? raw) => decodeLibraryCollection(raw, FeedSource.fromJson)),
+      articles: await _readLibraryFile(root, _articlesFileName, <Article>[],
+          (Object? raw) => decodeLibraryCollection(raw, Article.fromJson)),
+      settings: await _readLibraryFile(
+        root,
+        _settingsFileName,
+        ReaderSettings.defaults,
+        (Object? raw) => ReaderSettings.fromJson(raw as Map<String, dynamic>),
+      ),
     );
   }
 
@@ -182,37 +188,26 @@ class JsonStore {
     return appRoot;
   }
 
-  Future<List<T>> _readListFile<T>(
-    File file,
-    T Function(Map<String, dynamic> json) factory,
+  Future<T> _readLibraryFile<T>(
+    Directory root,
+    String name,
+    T defaultValue,
+    T Function(Object?) decode,
   ) async {
-    if (!await file.exists()) {
-      return <T>[];
+    final File file = File(_path(root, name));
+    try {
+      try {
+        return decode(jsonDecode(await file.readAsString()));
+      } on PathNotFoundException {
+        // The old writer could stop after deleting the destination.
+        if (await File('${file.path}.tmp').exists()) {
+          throw const FormatException('Interrupted legacy write');
+        }
+        return defaultValue;
+      }
+    } on Object {
+      throw LibraryReadException(name);
     }
-    final String content = await file.readAsString();
-    if (content.trim().isEmpty) {
-      return <T>[];
-    }
-    final Object? raw = jsonDecode(content);
-    if (raw is! List<dynamic>) {
-      return <T>[];
-    }
-    return raw.whereType<Map<String, dynamic>>().map(factory).toList();
-  }
-
-  Future<ReaderSettings> _readSettings(File file) async {
-    if (!await file.exists()) {
-      return ReaderSettings.defaults;
-    }
-    final String content = await file.readAsString();
-    if (content.trim().isEmpty) {
-      return ReaderSettings.defaults;
-    }
-    final Object? raw = jsonDecode(content);
-    if (raw is! Map<String, dynamic>) {
-      return ReaderSettings.defaults;
-    }
-    return ReaderSettings.fromJson(raw);
   }
 
   String _path(Directory directory, String name) {
@@ -229,27 +224,29 @@ class JsonStore {
   }
 
   Future<void> _writeAtomically(File file, String content) async {
-    // 设计意图：
-    // Android 后台 Worker 和前台恢复流程会共享同一套 JSON 存储。
-    // 直接覆盖正式文件时，前台有机会读到半截内容，进而在恢复阶段卡住。
-    // 这里统一改成“先写临时文件，再原子替换正式文件”，把半写状态隔离掉。
-    final File tempFile = File('${file.path}.tmp');
-    await tempFile.writeAsString(content, flush: true);
-
-    if (await file.exists()) {
-      await file.delete();
-    }
-    await tempFile.rename(file.path);
+    await _replaceFile(
+        file, (File temp) => temp.writeAsString(content, flush: true));
   }
 
   Future<void> _writeBytesAtomically(File file, List<int> bytes) async {
-    final File tempFile = File('${file.path}.tmp');
-    await tempFile.writeAsBytes(bytes, flush: true);
+    await _replaceFile(
+        file, (File temp) => temp.writeAsBytes(bytes, flush: true));
+  }
 
-    if (await file.exists()) {
-      await file.delete();
+  Future<void> _replaceFile(
+      File file, Future<File> Function(File) write) async {
+    // Each writer owns its temporary file, on the same filesystem as the target.
+    final Directory staging = await file.parent.createTemp('.write-');
+    try {
+      final File temp = await write(File(_path(staging, 'data')));
+      await temp.rename(file.path);
+    } finally {
+      try {
+        await staging.delete(recursive: true);
+      } on FileSystemException {
+        // Cleanup must not hide a write failure or invalidate a committed write.
+      }
     }
-    await tempFile.rename(file.path);
   }
 
   String _prettyJson(Object value) {
@@ -262,4 +259,24 @@ class JsonStore {
     }
     return file.length();
   }
+}
+
+List<T> decodeLibraryCollection<T>(
+  Object? raw,
+  T Function(Map<String, dynamic>) decode,
+) {
+  if (raw is! List<dynamic>) {
+    throw const FormatException('Expected a library collection');
+  }
+  final Set<String> ids = <String>{};
+  return raw.map((Object? item) {
+    if (item is! Map<String, dynamic>) {
+      throw const FormatException('Expected a library record');
+    }
+    final Object? id = item['id'];
+    if (id is! String || id.trim().isEmpty || !ids.add(id)) {
+      throw const FormatException('Invalid or duplicate library record ID');
+    }
+    return decode(item);
+  }).toList();
 }

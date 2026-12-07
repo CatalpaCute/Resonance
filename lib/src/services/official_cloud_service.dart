@@ -260,15 +260,7 @@ class HttpOfficialCloudService implements OfficialCloudService {
           'accept': 'application/json',
         },
       ),
-      allowNotFound: true,
     );
-    if (response.statusCode == 404) {
-      return <String, dynamic>{
-        'identityCode': identityCode,
-        'updatedAt': DateTime.now().toIso8601String(),
-        itemKey: <Object>[],
-      };
-    }
 
     final Object? decoded = _decodeJson(response);
     if (decoded is List<dynamic>) {
