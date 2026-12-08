@@ -200,6 +200,9 @@ class _RenameFailingFile implements File {
       _file.open(mode: mode);
 
   @override
+  File get absolute => _file.absolute;
+
+  @override
   String get path => _file.path;
 
   @override
