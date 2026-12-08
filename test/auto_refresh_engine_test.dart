@@ -65,6 +65,9 @@ void main() {
       await rssService.started.future;
 
       await foregroundStore.saveChanges(
+        feeds: <FeedSource>[
+          feed.copyWith(title: 'Renamed Feed', folderId: 'folder_1'),
+        ],
         articles: <Article>[
           article.copyWith(
             readState: ArticleReadState.read,
@@ -91,6 +94,8 @@ void main() {
       final PersistedReaderState persisted = await foregroundStore.load();
 
       expect(result.refreshedCount, 1);
+      expect(persisted.feeds.single.title, 'Renamed Feed');
+      expect(persisted.feeds.single.folderId, 'folder_1');
       expect(persisted.articles.single.title, 'Updated title');
       expect(persisted.articles.single.readState, ArticleReadState.read);
       expect(persisted.articles.single.starred, isTrue);
@@ -161,6 +166,74 @@ void main() {
       expect(result.attemptedCount, 1);
       expect(result.refreshedCount, 0);
       expect(persisted.feeds, isEmpty);
+      expect(persisted.articles, isEmpty);
+    });
+
+    test('does not apply a fetch result after the feed URL changes',
+        () async {
+      final Directory directory = await Directory.systemTemp.createTemp();
+      final JsonStore foregroundStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final JsonStore workerStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final _PausedFeedRequest rssService = _PausedFeedRequest();
+      final AutoRefreshEngine worker = AutoRefreshEngine(
+        store: workerStore,
+        rssService: rssService,
+      );
+      addTearDown(() async {
+        await worker.close();
+        await foregroundStore.close();
+        await directory.delete(recursive: true);
+      });
+
+      final ReaderSettings settings = ReaderSettings.defaults.copyWith(
+        autoRefreshMode: AutoRefreshMode.allOn,
+      );
+      final FeedSource feed = FeedSource(
+        id: 'feed_1',
+        title: 'Feed One',
+        url: 'https://example.com/old.xml',
+        enabled: true,
+        autoRefreshEnabled: false,
+        notificationEnabled: false,
+        autoRefreshIntervalMinutes: 60,
+      );
+      await foregroundStore.saveAll(
+        feeds: <FeedSource>[feed],
+        articles: <Article>[],
+        settings: settings,
+      );
+
+      final Future<AutoRefreshRunResult> running =
+          worker.refreshPersistedDueFeeds();
+      await rssService.started.future;
+
+      await foregroundStore.saveChanges(
+        feeds: <FeedSource>[
+          feed.copyWith(url: 'https://example.com/new.xml'),
+        ],
+      );
+      rssService.response.complete(
+        ParsedFeedResult(
+          title: 'Stale Feed Title',
+          url: feed.url,
+          articles: <ParsedArticleDraft>[
+            ParsedArticleDraft(
+              title: 'Stale article',
+              url: 'https://example.com/stale-article',
+              publishedAt: DateTime.parse('2026-05-18T12:00:00Z'),
+            ),
+          ],
+        ),
+      );
+
+      final AutoRefreshRunResult result = await running;
+      final PersistedReaderState persisted = await foregroundStore.load();
+
+      expect(result.refreshedCount, 0);
+      expect(persisted.feeds.single.url, 'https://example.com/new.xml');
+      expect(persisted.feeds.single.lastFetchedAt, isNull);
       expect(persisted.articles, isEmpty);
     });
 
