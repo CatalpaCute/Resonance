@@ -82,7 +82,15 @@ class JsonStore {
     List<FeedSource> updatedSources,
     List<Article> newArticles,
   })> mergeAutoRefreshResults({
-    required List<({FeedSource source, List<Article> articles})> refreshes,
+    required List<
+            ({
+              FeedSource source,
+              String? fetchedTitle,
+              String? fetchedSiteUrl,
+              String? fetchedIconUrl,
+              List<Article> articles,
+            })>
+        refreshes,
     required ReaderSettings expectedSettings,
     required DateTime fetchedAt,
   }) async {

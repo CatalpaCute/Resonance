@@ -109,6 +109,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   static const String _settingsKey = 'reader_settings';
   static const String _legacyImportKey = 'legacy_json_import_v1';
   static const String _autoRefreshAttemptPrefix = 'auto_refresh_attempt:';
+  static const Duration _autoRefreshAttemptTimeout = Duration(minutes: 10);
 
   static LibraryDatabase openAt(String databasePath) {
     return LibraryDatabase(
@@ -266,6 +267,7 @@ class LibraryDatabase extends _$LibraryDatabase {
       final Map<String, FeedSource> currentById = <String, FeedSource>{
         for (final FeedSource source in await loadFeeds()) source.id: source,
       };
+      final DateTime normalizedAttemptedAt = attemptedAt.toUtc();
       final List<FeedSource> marked = <FeedSource>[];
 
       for (final FeedSource candidate in candidates) {
@@ -276,7 +278,9 @@ class LibraryDatabase extends _$LibraryDatabase {
         final marker = await (select(storageMetadata)
               ..where((StorageMetadata table) => table.key.equals(attemptKey)))
             .getSingleOrNull();
-        if (marker != null && marker.value != expectedAttemptToken) {
+        if (marker != null &&
+            marker.value != expectedAttemptToken &&
+            !_isAttemptMarkerExpired(marker.value, normalizedAttemptedAt)) {
           continue;
         }
         if (current == null ||
@@ -285,9 +289,11 @@ class LibraryDatabase extends _$LibraryDatabase {
             current.autoRefreshEnabled != candidate.autoRefreshEnabled ||
             current.autoRefreshIntervalMinutes !=
                 candidate.autoRefreshIntervalMinutes ||
-            current.lastFetchedAt != candidate.lastFetchedAt ||
-            current.lastAutoRefreshAttemptAt !=
-                candidate.lastAutoRefreshAttemptAt ||
+            !_sameInstant(current.lastFetchedAt, candidate.lastFetchedAt) ||
+            !_sameInstant(
+              current.lastAutoRefreshAttemptAt,
+              candidate.lastAutoRefreshAttemptAt,
+            ) ||
             !_isAutoRefreshEligible(currentSettings, current)) {
           continue;
         }
@@ -296,17 +302,19 @@ class LibraryDatabase extends _$LibraryDatabase {
               ..where((FeedSources table) => table.id.equals(current.id)))
             .write(
           FeedSourcesCompanion(
-            lastAutoRefreshAttemptAt: Value<DateTime?>(attemptedAt),
+            lastAutoRefreshAttemptAt: Value<DateTime?>(normalizedAttemptedAt),
           ),
         );
         if (updated > 0) {
           await into(storageMetadata).insertOnConflictUpdate(
             StorageMetadataCompanion.insert(
               key: '$_autoRefreshAttemptPrefix${current.id}',
-              value: attemptedAt.toUtc().toIso8601String(),
+              value: normalizedAttemptedAt.toIso8601String(),
             ),
           );
-          marked.add(current.copyWith(lastAutoRefreshAttemptAt: attemptedAt));
+          marked.add(
+            current.copyWith(lastAutoRefreshAttemptAt: normalizedAttemptedAt),
+          );
         }
       }
 
@@ -350,7 +358,15 @@ class LibraryDatabase extends _$LibraryDatabase {
     List<FeedSource> updatedSources,
     List<Article> newArticles,
   })> mergeAutoRefreshResults({
-    required List<({FeedSource source, List<Article> articles})> refreshes,
+    required List<
+            ({
+              FeedSource source,
+              String? fetchedTitle,
+              String? fetchedSiteUrl,
+              String? fetchedIconUrl,
+              List<Article> articles,
+            })>
+        refreshes,
     required ReaderSettings expectedSettings,
     required DateTime fetchedAt,
   }) async {
@@ -366,21 +382,39 @@ class LibraryDatabase extends _$LibraryDatabase {
       final Map<String, FeedSource> feedsById = <String, FeedSource>{
         for (final FeedSource source in await loadFeeds()) source.id: source,
       };
+      final Set<String> refreshedSourceIds = refreshes
+          .map((refresh) => refresh.source.id)
+          .toSet();
+      final Set<String> candidateArticleIds = <String>{
+        for (final refresh in refreshes)
+          for (final Article candidate in refresh.articles) candidate.id,
+      };
+      final List<ArticleRow> existingRows = await (select(articles)
+            ..where(
+              (Articles table) => candidateArticleIds.isEmpty
+                  ? table.sourceId.isIn(refreshedSourceIds)
+                  : table.sourceId.isIn(refreshedSourceIds) |
+                      table.id.isIn(candidateArticleIds),
+            ))
+          .get();
       final Map<String, Article> articlesById = <String, Article>{
-        for (final Article article in await loadArticles()) article.id: article,
+        for (final ArticleRow row in existingRows)
+          row.id: _articleFromRow(row),
       };
       final Map<String, Map<String, Article>> articlesBySourceAndUrl =
           <String, Map<String, Article>>{};
       for (final Article article in articlesById.values) {
-        if (article.url.trim().isNotEmpty) {
+        final String trimmedUrl = article.url.trim();
+        if (trimmedUrl.isNotEmpty) {
           articlesBySourceAndUrl
               .putIfAbsent(article.sourceId, () => <String, Article>{})
-              [article.url] = article;
+              [trimmedUrl] = article;
         }
       }
 
+      final DateTime normalizedFetchedAt = fetchedAt.toUtc();
       final List<FeedSource> updatedSources = <FeedSource>[];
-      final List<Article> changedArticles = <Article>[];
+      final Map<String, Article> changedArticlesById = <String, Article>{};
       final List<Article> newArticles = <Article>[];
 
       for (final refresh in refreshes) {
@@ -408,7 +442,7 @@ class LibraryDatabase extends _$LibraryDatabase {
             current.autoRefreshEnabled != attemptedSource.autoRefreshEnabled ||
             current.autoRefreshIntervalMinutes !=
                 attemptedSource.autoRefreshIntervalMinutes ||
-            current.lastFetchedAt != attemptedSource.lastFetchedAt ||
+            !_sameInstant(current.lastFetchedAt, attemptedSource.lastFetchedAt) ||
             !_isAutoRefreshEligible(currentSettings, current)) {
           await (delete(storageMetadata)
                 ..where((StorageMetadata table) => table.key.equals(attemptKey)))
@@ -423,14 +457,17 @@ class LibraryDatabase extends _$LibraryDatabase {
                     currentAttemptAt.isAfter(attemptedAt))
             ? currentAttemptAt
             : attemptedAt;
+        final String? fetchedTitle = refresh.fetchedTitle?.trim();
         final FeedSource updatedSource = current.copyWith(
-          title: current.title.trim().isEmpty
-              ? attemptedSource.title
+          title: current.title.trim().isEmpty &&
+                  fetchedTitle != null &&
+                  fetchedTitle.isNotEmpty
+              ? fetchedTitle
               : current.title,
-          siteUrl: attemptedSource.siteUrl,
-          iconUrl: attemptedSource.iconUrl,
-          lastAutoRefreshAttemptAt: latestAttemptAt,
-          lastFetchedAt: fetchedAt,
+          siteUrl: refresh.fetchedSiteUrl ?? current.siteUrl,
+          iconUrl: refresh.fetchedIconUrl ?? current.iconUrl,
+          lastAutoRefreshAttemptAt: latestAttemptAt?.toUtc(),
+          lastFetchedAt: normalizedFetchedAt,
         );
         await into(feedSources).insertOnConflictUpdate(
           _feedCompanion(updatedSource),
@@ -453,13 +490,15 @@ class LibraryDatabase extends _$LibraryDatabase {
               'Refresh article ID collision for ${candidate.id}.',
             );
           }
+          final String candidateUrl = candidate.url.trim();
           final Article? existing = existingById ??
-              (candidate.url.trim().isEmpty
+              (candidateUrl.isEmpty
                   ? null
                   : articlesBySourceAndUrl[candidate.sourceId]
-                      ?[candidate.url]);
+                      ?[candidateUrl]);
           final Article nextArticle = candidate.copyWith(
             id: existing?.id ?? candidate.id,
+            publishedAt: candidate.publishedAt.toUtc(),
             readState: existing?.readState ?? ArticleReadState.unread,
             starred: existing?.starred ?? false,
             savedForLater: existing?.savedForLater ?? false,
@@ -469,14 +508,15 @@ class LibraryDatabase extends _$LibraryDatabase {
           if (existing == null) {
             newArticles.add(nextArticle);
           }
-          changedArticles.add(nextArticle);
+          changedArticlesById[nextArticle.id] = nextArticle;
 
-          if (nextArticle.url.trim().isNotEmpty) {
+          final String nextUrl = nextArticle.url.trim();
+          if (nextUrl.isNotEmpty) {
             articlesBySourceAndUrl
                 .putIfAbsent(
                   nextArticle.sourceId,
                   () => <String, Article>{},
-                )[nextArticle.url] = nextArticle;
+                )[nextUrl] = nextArticle;
           }
         }
         await (delete(storageMetadata)
@@ -484,8 +524,15 @@ class LibraryDatabase extends _$LibraryDatabase {
             .go();
       }
 
-      for (final Article article in changedArticles) {
-        await into(articles).insertOnConflictUpdate(_articleCompanion(article));
+      if (changedArticlesById.isNotEmpty) {
+        await batch((Batch batch) {
+          batch.insertAllOnConflictUpdate(
+            articles,
+            changedArticlesById.values
+                .map(_articleCompanion)
+                .toList(growable: false),
+          );
+        });
       }
 
       newArticles.sort(
@@ -496,6 +543,21 @@ class LibraryDatabase extends _$LibraryDatabase {
         newArticles: newArticles,
       );
     });
+  }
+
+  bool _isAttemptMarkerExpired(String markerValue, DateTime nowUtc) {
+    final DateTime? recordedAt = DateTime.tryParse(markerValue)?.toUtc();
+    if (recordedAt == null) {
+      return true;
+    }
+    return nowUtc.difference(recordedAt) >= _autoRefreshAttemptTimeout;
+  }
+
+  bool _sameInstant(DateTime? left, DateTime? right) {
+    if (left == null || right == null) {
+      return left == right;
+    }
+    return left.isAtSameMomentAs(right);
   }
 
   bool _isAutoRefreshEligible(
@@ -624,8 +686,8 @@ class LibraryDatabase extends _$LibraryDatabase {
       notificationEnabled: feed.notificationEnabled,
       autoRefreshIntervalMinutes: feed.autoRefreshIntervalMinutes,
       lastAutoRefreshAttemptAt:
-          Value<DateTime?>(feed.lastAutoRefreshAttemptAt),
-      lastFetchedAt: Value<DateTime?>(feed.lastFetchedAt),
+          Value<DateTime?>(feed.lastAutoRefreshAttemptAt?.toUtc()),
+      lastFetchedAt: Value<DateTime?>(feed.lastFetchedAt?.toUtc()),
     );
   }
 
@@ -635,7 +697,7 @@ class LibraryDatabase extends _$LibraryDatabase {
       sourceId: article.sourceId,
       title: article.title,
       author: Value<String?>(article.author),
-      publishedAt: article.publishedAt,
+      publishedAt: article.publishedAt.toUtc(),
       summary: Value<String?>(article.summary),
       summaryHtml: Value<String?>(article.summaryHtml),
       content: Value<String?>(article.content),

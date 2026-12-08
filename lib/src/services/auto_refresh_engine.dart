@@ -268,58 +268,70 @@ class AutoRefreshEngine {
 
     // Fetch outside the transaction. The commit phase below re-reads the
     // latest rows and applies only results that still belong to this attempt.
-    final List<Future<_FeedFetchResult?>> fetchFutures =
-        attempts.map((FeedSource source) async {
-      try {
-        final ParsedFeedResult parsed = await _rssService.fetchFeed(source.url);
-        return _FeedFetchResult(source: source, parsedResult: parsed);
-      } catch (error, stackTrace) {
-        developer.log(
-          'Automatic refresh failed for ${source.url}',
-          name: 'AutoRefreshEngine',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        return null;
-      }
-    }).toList();
-
-    final List<_FeedFetchResult?> fetchResults =
-        await Future.wait(fetchFutures);
-    final List<_FeedFetchResult> successfulResults =
-        fetchResults.whereType<_FeedFetchResult>().toList();
-
-    final List<({
-      FeedSource source,
-      List<Article> articles,
-    })> refreshes = successfulResults.map((_FeedFetchResult result) {
-      final FeedSource source = result.source;
-      final List<Article> articles =
-          result.parsedResult.articles.map((ParsedArticleDraft draft) {
-        return Article(
-          id: _rssService.stableArticleId(source.id, draft),
-          sourceId: source.id,
-          title: draft.title,
-          author: draft.author,
-          publishedAt: draft.publishedAt,
-          summary: draft.summary,
-          summaryHtml: draft.summaryHtml,
-          content: draft.content,
-          contentHtml: draft.contentHtml,
-          url: draft.url,
-          readState: ArticleReadState.unread,
-          starred: false,
-          savedForLater: false,
-        );
-      }).toList(growable: false);
-      return (source: source, articles: articles);
-    }).toList(growable: false);
-
     late final ({
       List<FeedSource> updatedSources,
       List<Article> newArticles,
     }) merged;
     try {
+      final List<Future<_FeedFetchResult?>> fetchFutures =
+          attempts.map((FeedSource source) async {
+        try {
+          final ParsedFeedResult parsed =
+              await _rssService.fetchFeed(source.url);
+          return _FeedFetchResult(source: source, parsedResult: parsed);
+        } catch (error, stackTrace) {
+          developer.log(
+            'Automatic refresh failed for ${source.url}',
+            name: 'AutoRefreshEngine',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          return null;
+        }
+      }).toList();
+
+      final List<_FeedFetchResult?> fetchResults =
+          await Future.wait(fetchFutures);
+      final List<_FeedFetchResult> successfulResults =
+          fetchResults.whereType<_FeedFetchResult>().toList();
+
+      final List<
+          ({
+            FeedSource source,
+            String? fetchedTitle,
+            String? fetchedSiteUrl,
+            String? fetchedIconUrl,
+            List<Article> articles,
+          })> refreshes = successfulResults.map((_FeedFetchResult result) {
+        final FeedSource source = result.source;
+        final ParsedFeedResult parsed = result.parsedResult;
+        final List<Article> articles =
+            parsed.articles.map((ParsedArticleDraft draft) {
+          return Article(
+            id: _rssService.stableArticleId(source.id, draft),
+            sourceId: source.id,
+            title: draft.title,
+            author: draft.author,
+            publishedAt: draft.publishedAt,
+            summary: draft.summary,
+            summaryHtml: draft.summaryHtml,
+            content: draft.content,
+            contentHtml: draft.contentHtml,
+            url: draft.url,
+            readState: ArticleReadState.unread,
+            starred: false,
+            savedForLater: false,
+          );
+        }).toList(growable: false);
+        return (
+          source: source,
+          fetchedTitle: parsed.title,
+          fetchedSiteUrl: parsed.siteUrl,
+          fetchedIconUrl: parsed.iconUrl,
+          articles: articles,
+        );
+      }).toList(growable: false);
+
       merged = await _store.mergeAutoRefreshResults(
         refreshes: refreshes,
         expectedSettings: state.settings,

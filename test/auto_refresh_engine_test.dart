@@ -423,6 +423,125 @@ void main() {
       expect(retryCandidates, hasLength(1));
     });
 
+    test('applies fetched feed metadata without overwriting existing titles',
+        () async {
+      final Directory directory = await Directory.systemTemp.createTemp();
+      final JsonStore store =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final _PausedFeedRequest rssService = _PausedFeedRequest();
+      final AutoRefreshEngine worker = AutoRefreshEngine(
+        store: store,
+        rssService: rssService,
+      );
+      addTearDown(() async {
+        await worker.close();
+        await directory.delete(recursive: true);
+      });
+
+      final ReaderSettings settings = ReaderSettings.defaults.copyWith(
+        autoRefreshMode: AutoRefreshMode.allOn,
+      );
+      final FeedSource feed = FeedSource(
+        id: 'feed_meta',
+        title: '',
+        url: 'https://example.com/rss.xml',
+        enabled: true,
+        autoRefreshEnabled: false,
+        notificationEnabled: false,
+        autoRefreshIntervalMinutes: 60,
+      );
+      await store.saveAll(
+        feeds: <FeedSource>[feed],
+        articles: <Article>[],
+        settings: settings,
+      );
+
+      final Future<AutoRefreshRunResult> running =
+          worker.refreshPersistedDueFeeds();
+      await rssService.started.future;
+      rssService.response.complete(
+        ParsedFeedResult(
+          title: 'Fetched Feed Title',
+          url: feed.url,
+          siteUrl: 'https://example.com',
+          iconUrl: 'https://example.com/favicon.ico',
+          articles: <ParsedArticleDraft>[],
+        ),
+      );
+
+      final AutoRefreshRunResult result = await running;
+      final PersistedReaderState persisted = await store.load();
+
+      expect(result.refreshedCount, 1);
+      expect(persisted.feeds.single.title, 'Fetched Feed Title');
+      expect(persisted.feeds.single.siteUrl, 'https://example.com');
+      expect(persisted.feeds.single.iconUrl, 'https://example.com/favicon.ico');
+    });
+
+    test('reclaims an expired attempt marker left behind by a crashed worker',
+        () async {
+      final Directory directory = await Directory.systemTemp.createTemp();
+      final JsonStore foregroundStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final JsonStore workerStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      addTearDown(() async {
+        await workerStore.close();
+        await foregroundStore.close();
+        await directory.delete(recursive: true);
+      });
+
+      final ReaderSettings settings = ReaderSettings.defaults.copyWith(
+        autoRefreshMode: AutoRefreshMode.allOn,
+      );
+      final FeedSource feed = FeedSource(
+        id: 'feed_crashed',
+        title: 'Feed Crashed',
+        url: 'https://example.com/rss.xml',
+        enabled: true,
+        autoRefreshEnabled: false,
+        notificationEnabled: false,
+        autoRefreshIntervalMinutes: 60,
+      );
+      await foregroundStore.saveAll(
+        feeds: <FeedSource>[feed],
+        articles: <Article>[],
+        settings: settings,
+      );
+
+      final DateTime crashedAt = DateTime.parse('2026-05-18T10:00:00Z');
+      final List<FeedSource> crashedAttempts =
+          await workerStore.markAutoRefreshAttempts(
+        candidates: <FeedSource>[feed],
+        expectedSettings: settings,
+        attemptedAt: crashedAt,
+      );
+      expect(crashedAttempts, hasLength(1));
+
+      // Foreground saves its older feed snapshot before the crashed worker
+      // could ever release its in-flight marker.
+      await foregroundStore.saveChanges(
+        feeds: <FeedSource>[feed.copyWith(title: 'Renamed Feed')],
+      );
+      final PersistedReaderState persisted = await foregroundStore.load();
+
+      final List<FeedSource> blockedWhileFresh =
+          await workerStore.markAutoRefreshAttempts(
+        candidates: persisted.feeds,
+        expectedSettings: persisted.settings,
+        attemptedAt: crashedAt.add(const Duration(minutes: 5)),
+      );
+      expect(blockedWhileFresh, isEmpty);
+
+      final List<FeedSource> reclaimedAfterTimeout =
+          await workerStore.markAutoRefreshAttempts(
+        candidates: persisted.feeds,
+        expectedSettings: persisted.settings,
+        attemptedAt: crashedAt.add(const Duration(minutes: 15)),
+      );
+      expect(reclaimedAfterTimeout, hasLength(1));
+    });
+
     test('aligns next refresh time to real-world boundaries', () {
       final DateTime now = DateTime.parse('2026-04-30T12:00:00Z');
       final ReaderSettings settings = ReaderSettings.defaults.copyWith(
