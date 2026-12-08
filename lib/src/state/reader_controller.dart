@@ -1183,6 +1183,7 @@ class ReaderController extends ChangeNotifier {
               await Future.wait(fetchFutures);
           final List<_ControllerFeedFetchResult> successfulResults =
               fetchResults.whereType<_ControllerFeedFetchResult>().toList();
+          int refreshedCount = 0;
           if (successfulResults.isNotEmpty) {
             final List<
                 ({
@@ -1205,12 +1206,12 @@ class ReaderController extends ChangeNotifier {
             // The database merge re-reads the current rows and never writes
             // the pre-fetch controller snapshot back over newer user changes.
             await reloadPersistedState();
-            if (merged.updatedSources.isNotEmpty) {
+            refreshedCount = merged.updatedSources.length;
+            if (refreshedCount > 0) {
               _markContentChangedForAutoSync();
-              _statusMessage =
-                  _strings.refreshedAllFeeds(merged.updatedSources.length);
             }
           }
+          _statusMessage = _strings.refreshedAllFeeds(refreshedCount);
         } finally {
           for (final FeedSource source in candidates) {
             _refreshingFeedIds.remove(source.id);
