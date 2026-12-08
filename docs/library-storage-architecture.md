@@ -26,10 +26,16 @@ custom multi-file JSON transaction/locking implementation.
 The Phase 0 compatibility spike pins these package lines in an isolated
 package:
 
-- `drift: ^2.35.4`
-- `drift_flutter: ^0.3.1`
+- `drift: 2.34.4`
+- `drift_flutter: 0.3.1`
+- `drift_dev: 2.34.0` (generator)
+- `build_runner: 2.15.1` (code generation runner)
 
-These releases require Dart 3.10 or newer. The application currently declares
+This compatible set requires Dart 3.10 or newer. The latest `drift_dev` line was
+not usable with the pinned Flutter SDK: it requires analyzer 13+, whose meta
+constraint conflicts with Flutter 3.41.9's pinned meta version. The spike uses
+the last pre-analyzer-13 generator line rather than overriding Flutter's SDK
+packages. The application currently declares
 Dart >=3.4, while its release workflow is pinned to Flutter 3.41.9 (Dart
 3.11.5). The spike therefore tests the actual release toolchain without
 silently changing the production app's declared minimum SDK. Before Phase 1,
