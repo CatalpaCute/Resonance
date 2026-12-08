@@ -199,19 +199,27 @@ class JsonStore {
     T Function(Object?) decode,
   ) async {
     final File file = File(_path(root, name));
-    try {
+    return _withFileLock<T>(file, () async {
       try {
-        return decode(jsonDecode(await file.readAsString()));
-      } on PathNotFoundException {
-        // The old writer could stop after deleting the destination.
-        if (await File('${file.path}.tmp').exists()) {
-          throw const FormatException('Interrupted legacy write');
+        try {
+          return decode(jsonDecode(await file.readAsString()));
+        } on PathNotFoundException {
+          // Recover a previous version if the process stopped during replacement.
+          final File backup = File('${file.path}.bak');
+          if (await backup.exists()) {
+            await backup.rename(file.path);
+            return decode(jsonDecode(await file.readAsString()));
+          }
+          // The old writer could stop after deleting the destination.
+          if (await File('${file.path}.tmp').exists()) {
+            throw const FormatException('Interrupted legacy write');
+          }
+          return defaultValue;
         }
-        return defaultValue;
+      } on Object {
+        throw LibraryReadException(name);
       }
-    } on Object {
-      throw LibraryReadException(name);
-    }
+    });
   }
 
   String _path(Directory directory, String name) {
@@ -237,19 +245,57 @@ class JsonStore {
         file, (File temp) => temp.writeAsBytes(bytes, flush: true));
   }
 
-  Future<void> _replaceFile(
-      File file, Future<File> Function(File) write) async {
-    final Future<void>? previousWrite = _pendingFileWrites[file.path];
-    final Completer<void> currentWrite = Completer<void>();
-    _pendingFileWrites[file.path] = currentWrite.future;
+  Future<T> _withFileLock<T>(
+    File file,
+    Future<T> Function() action,
+  ) async {
+    final File lockFile = File('${file.path}.lock');
+    final RandomAccessFile handle = await lockFile.open(mode: FileMode.append);
     try {
-      if (previousWrite != null) {
-        await previousWrite;
+      await handle.lock(FileLock.exclusive);
+      final File backup = File('${file.path}.bak');
+      if (!await file.exists() && await backup.exists()) {
+        await backup.rename(file.path);
       }
+      return await action();
+    } finally {
+      try {
+        await handle.unlock();
+      } finally {
+        await handle.close();
+      }
+    }
+  }
+
+  Future<void> _replaceFile(
+    File file,
+    Future<File> Function(File) write,
+  ) async {
+    await _withFileLock<void>(file, () async {
       final Directory staging = await file.parent.createTemp('.write-');
+      final File backup = File('${file.path}.bak');
       try {
         final File temp = await write(File(_path(staging, 'data')));
-        await temp.rename(file.path);
+        // Windows cannot rename over an existing destination. Move it aside
+        // first, then install the fully flushed replacement. If installation
+        // fails, put the original back before propagating the error.
+        if (await backup.exists()) {
+          await backup.delete();
+        }
+        if (await file.exists()) {
+          await file.rename(backup.path);
+        }
+        try {
+          await temp.rename(file.path);
+        } catch (_) {
+          if (!await file.exists() && await backup.exists()) {
+            await backup.rename(file.path);
+          }
+          rethrow;
+        }
+        if (await backup.exists()) {
+          await backup.delete();
+        }
       } finally {
         try {
           await staging.delete(recursive: true);
@@ -257,12 +303,7 @@ class JsonStore {
           // Cleanup must not hide a write failure or invalidate a committed write.
         }
       }
-    } finally {
-      currentWrite.complete();
-      if (identical(_pendingFileWrites[file.path], currentWrite.future)) {
-        _pendingFileWrites.remove(file.path);
-      }
-    }
+    });
   }
 
   String _prettyJson(Object value) {
