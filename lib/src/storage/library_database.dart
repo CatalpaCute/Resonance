@@ -270,6 +270,15 @@ class LibraryDatabase extends _$LibraryDatabase {
 
       for (final FeedSource candidate in candidates) {
         final FeedSource? current = currentById[candidate.id];
+        final String attemptKey = '$_autoRefreshAttemptPrefix${candidate.id}';
+        final String? expectedAttemptToken =
+            candidate.lastAutoRefreshAttemptAt?.toUtc().toIso8601String();
+        final marker = await (select(storageMetadata)
+              ..where((StorageMetadata table) => table.key.equals(attemptKey)))
+            .getSingleOrNull();
+        if (marker != null && marker.value != expectedAttemptToken) {
+          continue;
+        }
         if (current == null ||
             current.url != candidate.url ||
             current.enabled != candidate.enabled ||
