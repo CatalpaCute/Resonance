@@ -8,6 +8,7 @@ import '../models/article.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 import '../models/user_profile.dart';
+import '../storage/library_database.dart';
 
 class PersistedReaderState {
   const PersistedReaderState({
@@ -32,51 +33,407 @@ class JsonStore {
   static const String _feedsFileName = 'feeds.json';
   static const String _articlesFileName = 'articles.json';
   static const String _settingsFileName = 'reader_settings.json';
+  static const String _libraryDatabaseFileName = 'library.sqlite';
   static const String _currentUserFileName = 'current_user.json';
   static const String _profileFileName = 'profile.json';
   static const String _avatarFileName = 'avatar.jpg';
 
   final Future<Directory> Function() _documentsDirectoryResolver;
 
+  Future<LibraryDatabase>? _libraryDatabaseFuture;
+  Future<void>? _closeFuture;
+  bool _isClosed = false;
+
   Future<PersistedReaderState> load() async {
-    final Directory root = await _ensureRoot();
-    final List<FeedSource> feeds = await _readListFile<FeedSource>(
-      File(_path(root, _feedsFileName)),
-      (Map<String, dynamic> json) => FeedSource.fromJson(json),
-    );
-    final List<Article> articles = await _readListFile<Article>(
-      File(_path(root, _articlesFileName)),
-      (Map<String, dynamic> json) => Article.fromJson(json),
-    );
-    final ReaderSettings settings =
-        await _readSettings(File(_path(root, _settingsFileName)));
+    final LibraryDatabase database = await _database();
     return PersistedReaderState(
+      feeds: await database.loadFeeds(),
+      articles: await database.loadArticles(),
+      settings: await database.loadSettings(),
+    );
+  }
+
+  Future<void> saveFeeds(List<FeedSource> feeds) async {
+    await (await _database()).saveFeeds(feeds);
+  }
+
+  Future<void> saveArticles(List<Article> articles) async {
+    await (await _database()).saveArticles(articles);
+  }
+
+  Future<void> saveSettings(ReaderSettings settings) async {
+    await (await _database()).saveSettings(settings);
+  }
+
+  /// Commits all structured library state in one SQLite transaction.
+  Future<void> saveAll({
+    required List<FeedSource> feeds,
+    required List<Article> articles,
+    required ReaderSettings settings,
+  }) async {
+    await (await _database()).saveAll(
       feeds: feeds,
       articles: articles,
       settings: settings,
     );
   }
 
-  Future<void> saveFeeds(List<FeedSource> feeds) async {
-    final Directory root = await _ensureRoot();
-    final File file = File(_path(root, _feedsFileName));
-    final List<Map<String, dynamic>> payload =
-        feeds.map((FeedSource item) => item.toJson()).toList();
-    await _writeAtomically(file, _prettyJson(payload));
+  /// Replaces the cloud-owned library collections atomically.
+  /// Reader settings are intentionally not part of the current cloud protocol.
+  Future<void> replaceLibrary({
+    required List<FeedSource> feeds,
+    required List<Article> articles,
+  }) async {
+    await (await _database()).replaceLibrary(
+      feeds: feeds,
+      articles: articles,
+    );
   }
 
-  Future<void> saveArticles(List<Article> articles) async {
-    final Directory root = await _ensureRoot();
-    final File file = File(_path(root, _articlesFileName));
-    final List<Map<String, dynamic>> payload =
-        articles.map((Article item) => item.toJson()).toList();
-    await _writeAtomically(file, _prettyJson(payload));
+  Future<void> close() {
+    final Future<void>? existing = _closeFuture;
+    if (existing != null) {
+      return existing;
+    }
+
+    _isClosed = true;
+    final Future<LibraryDatabase>? pending = _libraryDatabaseFuture;
+    _libraryDatabaseFuture = null;
+    final Future<void> closing = _closeDatabase(pending);
+    _closeFuture = closing;
+    return closing;
   }
 
-  Future<void> saveSettings(ReaderSettings settings) async {
+  Future<void> _closeDatabase(
+    Future<LibraryDatabase>? pending,
+  ) async {
+    if (pending == null) {
+      return;
+    }
+    try {
+      final LibraryDatabase database = await pending;
+      await database.close();
+    } on Object {
+      // A failed open has already surfaced to the caller and has no live
+      // connection to close. Disposal must not mask that original failure.
+    }
+  }
+
+  Future<LibraryDatabase> _database() async {
+    if (_isClosed) {
+      throw StateError('JsonStore has already been closed.');
+    }
+
+    final Future<LibraryDatabase>? pending = _libraryDatabaseFuture;
+    if (pending != null) {
+      try {
+        return await pending;
+      } on Object {
+        if (identical(_libraryDatabaseFuture, pending)) {
+          _libraryDatabaseFuture = null;
+        }
+        rethrow;
+      }
+    }
+
+    final Future<LibraryDatabase> opening = _openDatabase();
+    _libraryDatabaseFuture = opening;
+    try {
+      return await opening;
+    } on Object {
+      if (identical(_libraryDatabaseFuture, opening)) {
+        _libraryDatabaseFuture = null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<LibraryDatabase> _openDatabase() async {
     final Directory root = await _ensureRoot();
-    final File file = File(_path(root, _settingsFileName));
-    await _writeAtomically(file, _prettyJson(settings.toJson()));
+    final LibraryDatabase database = LibraryDatabase.openAt(
+      _path(root, _libraryDatabaseFileName),
+    );
+
+    try {
+      // The first query runs Drift's schema migration before legacy import.
+      await database.customSelect('SELECT 1').get();
+      await _importLegacyJsonIfNeeded(root, database);
+      return database;
+    } on Object {
+      await database.close();
+      rethrow;
+    }
+  }
+
+  Future<void> _importLegacyJsonIfNeeded(
+    Directory root,
+    LibraryDatabase database,
+  ) async {
+    if (await database.hasLegacyImportCompleted) {
+      return;
+    }
+
+    // Parse every legacy file before opening the import transaction. Invalid
+    // data leaves the original JSON untouched and the migration marker absent.
+    final List<FeedSource> feeds = await _readLegacyFeeds(root);
+    final List<Article> articles = await _readLegacyArticles(root);
+    final ReaderSettings settings = await _readLegacySettings(root);
+
+    await database.importLegacySnapshot(
+      feeds: feeds,
+      articles: articles,
+      settings: settings,
+    );
+  }
+
+  Future<List<FeedSource>> _readLegacyFeeds(Directory root) async {
+    final Object? raw = await _readLegacyJsonFile(
+      File(_path(root, _feedsFileName)),
+    );
+    if (raw == null) {
+      return <FeedSource>[];
+    }
+    if (raw is! List<dynamic>) {
+      throw const FormatException('Legacy feeds.json must contain an array.');
+    }
+
+    final Set<String> ids = <String>{};
+    final List<FeedSource> feeds = <FeedSource>[];
+    for (int index = 0; index < raw.length; index++) {
+      final Object? item = raw[index];
+      if (item is! Map<String, dynamic>) {
+        throw FormatException('Legacy feeds.json item $index is not an object.');
+      }
+      _requireString(item, 'id', 'feeds.json[$index]');
+      _requireString(item, 'url', 'feeds.json[$index]');
+      _validateOptionalStrings(
+        item,
+        const <String>['title', 'siteUrl', 'iconUrl', 'folderId'],
+        'feeds.json[$index]',
+      );
+      _validateOptionalBools(
+        item,
+        const <String>[
+          'enabled',
+          'autoRefreshEnabled',
+          'notificationEnabled',
+        ],
+        'feeds.json[$index]',
+      );
+      _validateOptionalInt(
+        item,
+        'autoRefreshIntervalMinutes',
+        'feeds.json[$index]',
+      );
+      _validateOptionalDates(
+        item,
+        const <String>[
+          'lastAutoRefreshAttemptAt',
+          'lastFetchedAt',
+        ],
+        'feeds.json[$index]',
+      );
+
+      final FeedSource feed;
+      try {
+        feed = FeedSource.fromJson(item);
+      } on Object catch (error) {
+        throw FormatException('Invalid feeds.json item $index: $error');
+      }
+      if (!ids.add(feed.id)) {
+        throw FormatException('Duplicate feed id "${feed.id}" in feeds.json.');
+      }
+      feeds.add(feed);
+    }
+    return feeds;
+  }
+
+  Future<List<Article>> _readLegacyArticles(Directory root) async {
+    final Object? raw = await _readLegacyJsonFile(
+      File(_path(root, _articlesFileName)),
+    );
+    if (raw == null) {
+      return <Article>[];
+    }
+    if (raw is! List<dynamic>) {
+      throw const FormatException('Legacy articles.json must contain an array.');
+    }
+
+    final Set<String> ids = <String>{};
+    final List<Article> articles = <Article>[];
+    for (int index = 0; index < raw.length; index++) {
+      final Object? item = raw[index];
+      if (item is! Map<String, dynamic>) {
+        throw FormatException(
+          'Legacy articles.json item $index is not an object.',
+        );
+      }
+      _requireString(item, 'id', 'articles.json[$index]');
+      _requireString(item, 'sourceId', 'articles.json[$index]');
+      _validateOptionalStrings(
+        item,
+        const <String>[
+          'title',
+          'author',
+          'summary',
+          'summaryHtml',
+          'content',
+          'contentHtml',
+          'url',
+        ],
+        'articles.json[$index]',
+      );
+      final Object? publishedAt = item['publishedAt'];
+      if (publishedAt is! String || DateTime.tryParse(publishedAt) == null) {
+        throw FormatException(
+          'articles.json[$index].publishedAt is not a valid timestamp.',
+        );
+      }
+      final Object? readState = item['readState'];
+      if (readState != null &&
+          (readState is! String ||
+              !ArticleReadState.values.any(
+                (ArticleReadState state) => state.name == readState,
+              ))) {
+        throw FormatException(
+          'articles.json[$index].readState is not a supported value.',
+        );
+      }
+      _validateOptionalBools(
+        item,
+        const <String>['starred', 'savedForLater'],
+        'articles.json[$index]',
+      );
+
+      final Article article;
+      try {
+        article = Article.fromJson(item);
+      } on Object catch (error) {
+        throw FormatException('Invalid articles.json item $index: $error');
+      }
+      if (!ids.add(article.id)) {
+        throw FormatException(
+          'Duplicate article id "${article.id}" in articles.json.',
+        );
+      }
+      // Legacy orphan articles are preserved. No foreign key is installed in
+      // this first schema version, so migration never silently drops content.
+      articles.add(article);
+    }
+    return articles;
+  }
+
+  Future<ReaderSettings> _readLegacySettings(Directory root) async {
+    final Object? raw = await _readLegacyJsonFile(
+      File(_path(root, _settingsFileName)),
+    );
+    if (raw == null) {
+      return ReaderSettings.defaults;
+    }
+    if (raw is! Map<String, dynamic>) {
+      throw const FormatException(
+        'Legacy reader_settings.json must contain an object.',
+      );
+    }
+    try {
+      return ReaderSettings.fromJson(raw);
+    } on Object catch (error) {
+      throw FormatException('Invalid reader_settings.json: $error');
+    }
+  }
+
+  Future<Object?> _readLegacyJsonFile(File file) async {
+    final File tempFile = File('${file.path}.tmp');
+    if (await file.exists()) {
+      try {
+        return jsonDecode(await file.readAsString());
+      } on Object catch (primaryError) {
+        if (await tempFile.exists()) {
+          try {
+            return jsonDecode(await tempFile.readAsString());
+          } on Object catch (tempError) {
+            throw FormatException(
+              'Cannot recover ${file.path}; primary: $primaryError; '
+              'temporary: $tempError',
+            );
+          }
+        }
+        throw FormatException('Cannot parse ${file.path}: $primaryError');
+      }
+    }
+
+    // The previous JSON writer could delete the destination before renaming
+    // its complete .tmp file. Recover that interrupted first write if present.
+    if (await tempFile.exists()) {
+      try {
+        return jsonDecode(await tempFile.readAsString());
+      } on Object catch (error) {
+        throw FormatException('Cannot parse ${tempFile.path}: $error');
+      }
+    }
+    return null;
+  }
+
+  void _requireString(
+    Map<String, dynamic> json,
+    String key,
+    String location,
+  ) {
+    final Object? value = json[key];
+    if (value is! String || value.trim().isEmpty) {
+      throw FormatException('$location.$key must be a non-empty string.');
+    }
+  }
+
+  void _validateOptionalStrings(
+    Map<String, dynamic> json,
+    List<String> keys,
+    String location,
+  ) {
+    for (final String key in keys) {
+      final Object? value = json[key];
+      if (value != null && value is! String) {
+        throw FormatException('$location.$key must be a string or null.');
+      }
+    }
+  }
+
+  void _validateOptionalBools(
+    Map<String, dynamic> json,
+    List<String> keys,
+    String location,
+  ) {
+    for (final String key in keys) {
+      final Object? value = json[key];
+      if (value != null && value is! bool) {
+        throw FormatException('$location.$key must be a boolean or null.');
+      }
+    }
+  }
+
+  void _validateOptionalInt(
+    Map<String, dynamic> json,
+    String key,
+    String location,
+  ) {
+    final Object? value = json[key];
+    if (value != null && value is! int) {
+      throw FormatException('$location.$key must be an integer or null.');
+    }
+  }
+
+  void _validateOptionalDates(
+    Map<String, dynamic> json,
+    List<String> keys,
+    String location,
+  ) {
+    for (final String key in keys) {
+      final Object? value = json[key];
+      if (value != null &&
+          (value is! String || DateTime.tryParse(value) == null)) {
+        throw FormatException('$location.$key must be a valid timestamp or null.');
+      }
+    }
   }
 
   Future<CurrentUserSession> loadCurrentUserSession() async {
@@ -162,14 +519,19 @@ class JsonStore {
   }
 
   Future<int> estimateCurrentUserContentSyncBytes(String identityCode) async {
+    final PersistedReaderState state = await load();
+    final String feedsJson = _prettyJson(
+      state.feeds.map((FeedSource item) => item.toJson()).toList(),
+    );
+    final String articlesJson = _prettyJson(
+      state.articles.map((Article item) => item.toJson()).toList(),
+    );
     final Directory root = await _ensureRoot();
-    final File feedsFile = File(_path(root, _feedsFileName));
-    final File articlesFile = File(_path(root, _articlesFileName));
     final File avatarFile =
         File(_path(_userDirectory(root, identityCode), _avatarFileName));
 
-    return await _safeFileLength(feedsFile) +
-        await _safeFileLength(articlesFile) +
+    return utf8.encode(feedsJson).length +
+        utf8.encode(articlesJson).length +
         await _safeFileLength(avatarFile);
   }
 
@@ -180,39 +542,6 @@ class JsonStore {
       await appRoot.create(recursive: true);
     }
     return appRoot;
-  }
-
-  Future<List<T>> _readListFile<T>(
-    File file,
-    T Function(Map<String, dynamic> json) factory,
-  ) async {
-    if (!await file.exists()) {
-      return <T>[];
-    }
-    final String content = await file.readAsString();
-    if (content.trim().isEmpty) {
-      return <T>[];
-    }
-    final Object? raw = jsonDecode(content);
-    if (raw is! List<dynamic>) {
-      return <T>[];
-    }
-    return raw.whereType<Map<String, dynamic>>().map(factory).toList();
-  }
-
-  Future<ReaderSettings> _readSettings(File file) async {
-    if (!await file.exists()) {
-      return ReaderSettings.defaults;
-    }
-    final String content = await file.readAsString();
-    if (content.trim().isEmpty) {
-      return ReaderSettings.defaults;
-    }
-    final Object? raw = jsonDecode(content);
-    if (raw is! Map<String, dynamic>) {
-      return ReaderSettings.defaults;
-    }
-    return ReaderSettings.fromJson(raw);
   }
 
   String _path(Directory directory, String name) {
@@ -229,10 +558,8 @@ class JsonStore {
   }
 
   Future<void> _writeAtomically(File file, String content) async {
-    // 设计意图：
-    // Android 后台 Worker 和前台恢复流程会共享同一套 JSON 存储。
-    // 直接覆盖正式文件时，前台有机会读到半截内容，进而在恢复阶段卡住。
-    // 这里统一改成“先写临时文件，再原子替换正式文件”，把半写状态隔离掉。
+    // Account/profile files remain separate from the SQLite library transaction.
+    // Restore will add a recoverable journal for the profile/avatar boundary.
     final File tempFile = File('${file.path}.tmp');
     await tempFile.writeAsString(content, flush: true);
 
