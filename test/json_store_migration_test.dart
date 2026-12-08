@@ -60,9 +60,9 @@ void main() {
       );
     }
 
-    File get feedsFile => File(p.join(legacyRoot.path, 'feeds.json'));
-    File get articlesFile => File(p.join(legacyRoot.path, 'articles.json'));
-    File get settingsFile =>
+    File feedsFile() => File(p.join(legacyRoot.path, 'feeds.json'));
+    File articlesFile() => File(p.join(legacyRoot.path, 'articles.json'));
+    File settingsFile() =>
         File(p.join(legacyRoot.path, 'reader_settings.json'));
 
     test('imports all legacy collections and leaves source files untouched',
@@ -81,9 +81,9 @@ void main() {
       );
       final String settingsJson =
           jsonEncode(ReaderSettings.defaults.toJson());
-      await feedsFile.writeAsString(feedsJson);
-      await articlesFile.writeAsString(articlesJson);
-      await settingsFile.writeAsString(settingsJson);
+      await feedsFile().writeAsString(feedsJson);
+      await articlesFile().writeAsString(articlesJson);
+      await settingsFile().writeAsString(settingsJson);
 
       final PersistedReaderState state = await store.load();
 
@@ -94,9 +94,9 @@ void main() {
       );
       expect(state.articles.first.starred, isTrue);
       expect(state.settings.toJson(), ReaderSettings.defaults.toJson());
-      expect(await feedsFile.readAsString(), feedsJson);
-      expect(await articlesFile.readAsString(), articlesJson);
-      expect(await settingsFile.readAsString(), settingsJson);
+      expect(await feedsFile().readAsString(), feedsJson);
+      expect(await articlesFile().readAsString(), articlesJson);
+      expect(await settingsFile().readAsString(), settingsJson);
       expect(
         File(p.join(legacyRoot.path, 'library.sqlite')).existsSync(),
         isTrue,
@@ -105,14 +105,14 @@ void main() {
 
     test('uses the completed database import instead of stale JSON files',
         () async {
-      await feedsFile.writeAsString(jsonEncode(<Map<String, dynamic>>[
+      await feedsFile().writeAsString(jsonEncode(<Map<String, dynamic>>[
         feed('original').toJson(),
       ]));
-      await articlesFile.writeAsString('[]');
+      await articlesFile().writeAsString('[]');
       await store.load();
       await store.close();
 
-      await feedsFile.writeAsString('{malformed stale legacy data');
+      await feedsFile().writeAsString('{malformed stale legacy data');
       store = JsonStore(
         documentsDirectoryResolver: () async => documentsDirectory,
       );
@@ -123,30 +123,30 @@ void main() {
 
     test('recovers an interrupted first write from the legacy tmp file',
         () async {
-      await File('${feedsFile.path}.tmp').writeAsString(
+      await File('${feedsFile().path}.tmp').writeAsString(
         jsonEncode(<Map<String, dynamic>>[feed('recovered').toJson()]),
       );
 
       final PersistedReaderState state = await store.load();
 
       expect(state.feeds.single.id, 'recovered');
-      expect(await feedsFile.exists(), isFalse);
-      expect(await File('${feedsFile.path}.tmp').exists(), isTrue);
+      expect(await feedsFile().exists(), isFalse);
+      expect(await File('${feedsFile().path}.tmp').exists(), isTrue);
     });
 
     test('rejects malformed legacy rows without marking migration complete',
         () async {
       const String malformed = '[{"id":42,"url":"https://example.com/rss"}]';
-      await feedsFile.writeAsString(malformed);
-      await articlesFile.writeAsString('[]');
+      await feedsFile().writeAsString(malformed);
+      await articlesFile().writeAsString('[]');
 
       await expectLater(
         store.load(),
         throwsA(isA<FormatException>()),
       );
-      expect(await feedsFile.readAsString(), malformed);
+      expect(await feedsFile().readAsString(), malformed);
 
-      await feedsFile.writeAsString(
+      await feedsFile().writeAsString(
         jsonEncode(<Map<String, dynamic>>[feed('fixed').toJson()]),
       );
       final PersistedReaderState state = await store.load();

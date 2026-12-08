@@ -10,6 +10,7 @@ import '../models/reader_settings.dart';
 
 part 'library_database.g.dart';
 
+@DataClassName('FeedSourceRow')
 class FeedSources extends Table {
   TextColumn get id => text()();
 
@@ -39,6 +40,7 @@ class FeedSources extends Table {
   Set<Column> get primaryKey => <Column>{id};
 }
 
+@DataClassName('ArticleRow')
 class Articles extends Table {
   TextColumn get id => text()();
 
@@ -73,6 +75,7 @@ class Articles extends Table {
 /// Reader settings remain local-only, matching the current cloud protocol.
 /// Keeping the versioned JSON payload avoids silently dropping preferences
 /// while still making the library and settings commit in one SQLite transaction.
+@DataClassName('ReaderSettingsRow')
 class ReaderSettingsRows extends Table {
   TextColumn get key => text()();
 
@@ -82,6 +85,7 @@ class ReaderSettingsRows extends Table {
   Set<Column> get primaryKey => <Column>{key};
 }
 
+@DataClassName('StorageMetadataRow')
 class StorageMetadata extends Table {
   TextColumn get key => text()();
 
@@ -160,12 +164,12 @@ class LibraryDatabase extends _$LibraryDatabase {
 
   Future<List<FeedSource>> loadFeeds() async {
     final rows = await select(feedSources).get();
-    return rows.map(_feedFromRow).toList(growable: false);
+    return rows.map<FeedSource>(_feedFromRow).toList(growable: false);
   }
 
   Future<List<Article>> loadArticles() async {
     final rows = await select(articles).get();
-    return rows.map(_articleFromRow).toList(growable: false);
+    return rows.map<Article>(_articleFromRow).toList(growable: false);
   }
 
   Future<ReaderSettings> loadSettings() async {
@@ -315,7 +319,7 @@ class LibraryDatabase extends _$LibraryDatabase {
     );
   }
 
-  FeedSource _feedFromRow(FeedSourceData row) {
+  FeedSource _feedFromRow(FeedSourceRow row) {
     return FeedSource(
       id: row.id,
       title: row.title,
@@ -332,7 +336,7 @@ class LibraryDatabase extends _$LibraryDatabase {
     );
   }
 
-  Article _articleFromRow(ArticleData row) {
+  Article _articleFromRow(ArticleRow row) {
     return Article(
       id: row.id,
       sourceId: row.sourceId,
