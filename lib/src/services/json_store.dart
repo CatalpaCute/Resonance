@@ -32,9 +32,6 @@ class LibraryReadException implements Exception {
 }
 
 class JsonStore {
-  static final Map<String, Future<void>> _pendingFileWrites =
-      <String, Future<void>>{};
-
   JsonStore({
     Future<Directory> Function()? documentsDirectoryResolver,
   }) : _documentsDirectoryResolver =
