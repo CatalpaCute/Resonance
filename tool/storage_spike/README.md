@@ -11,9 +11,13 @@ From this directory:
 
 ```sh
 flutter pub get
+dart run build_runner build --delete-conflicting-outputs
 flutter analyze --fatal-infos
 flutter test
 ```
+
+The generated `storage_spike_database.g.dart` file is produced by
+build_runner; it is not a production application artifact.
 
 ## What it verifies
 
@@ -32,6 +36,6 @@ SQLite's file locking and transactions. Cross-engine reactive query streams
 are not assumed: the foreground app must reload persisted state when it
 resumes.
 
-The repository CI also builds temporary Android, Linux, and Windows smoke apps
+The repository CI builds temporary Android, Linux, and Windows smoke apps
 that depend on this package. Those builds verify native asset/toolchain
 integration; they do not replace device-level Android runtime tests.

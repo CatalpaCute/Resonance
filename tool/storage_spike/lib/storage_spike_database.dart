@@ -3,6 +3,19 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+part 'storage_spike_database.g.dart';
+
+class ProbeRows extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  IntColumn get value => integer()();
+
+  @override
+  List<Index> get indexes => <Index>[
+        Index('storage_probe_value_idx', <Column>[value]),
+      ];
+}
+
 /// A deliberately tiny database used only to verify native Drift/SQLite
 /// compatibility before the production application adopts the dependency.
 ///
@@ -10,8 +23,9 @@ import 'package:drift_flutter/drift_flutter.dart';
 /// shareAcrossIsolates option only shares a Drift server inside one engine, so
 /// this spike opens independent connections to the same SQLite file instead.
 /// WAL and a per-connection busy timeout let SQLite coordinate those writers.
-class StorageSpikeDatabase extends GeneratedDatabase {
-  StorageSpikeDatabase(DatabaseConnection connection) : super.connect(connection);
+@DriftDatabase(tables: [ProbeRows])
+class StorageSpikeDatabase extends _$StorageSpikeDatabase {
+  StorageSpikeDatabase(DatabaseConnection connection) : super(connection);
 
   static const String _databaseName = 'resonance_storage_spike';
 
@@ -51,30 +65,20 @@ class StorageSpikeDatabase extends GeneratedDatabase {
   int get schemaVersion => 1;
 
   @override
-  Iterable<TableInfo> get allTables => const <TableInfo>[];
-
-  @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (_) async {
-          await customStatement('''
-            CREATE TABLE storage_probe (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              value INTEGER NOT NULL
-            )
-          ''');
+        onCreate: (Migrator migrator) async {
+          await migrator.createAll();
         },
       );
 
-  Future<void> insertProbe(int value) {
-    return customStatement(
-      'INSERT INTO storage_probe (value) VALUES ($value)',
-    );
+  Future<void> insertProbe(int value) async {
+    await into(probeRows).insert(ProbeRowsCompanion.insert(value: value));
   }
 
   Future<List<int>> readProbeValues() async {
-    final rows = await customSelect(
-      'SELECT value FROM storage_probe ORDER BY value',
-    ).get();
-    return rows.map((row) => row.data['value']! as int).toList();
+    final rows = await (select(probeRows)
+          ..orderBy([(ProbeRows row) => OrderingTerm.asc(row.value)]))
+        .get();
+    return rows.map((row) => row.value).toList();
   }
 }

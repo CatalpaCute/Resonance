@@ -47,6 +47,9 @@ jobs:
         working-directory: tool/storage_spike
         run: flutter pub get
 
+      - name: Generate Drift code
+        working-directory: tool/storage_spike
+        run: dart run build_runner build --delete-conflicting-outputs
       - name: Analyze storage spike
         working-directory: tool/storage_spike
         run: flutter analyze --fatal-infos
@@ -75,6 +78,11 @@ jobs:
           architecture: x64
           cache: true
 
+      - name: Generate storage spike code
+        working-directory: tool/storage_spike
+        run: |
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
       - name: Enable Linux desktop
         run: flutter config --enable-linux-desktop
 
@@ -129,6 +137,11 @@ jobs:
           architecture: x64
           cache: true
 
+      - name: Generate storage spike code
+        working-directory: tool/storage_spike
+        run: |
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
       - name: Enable Windows desktop
         run: flutter config --enable-windows-desktop
 
@@ -191,6 +204,11 @@ jobs:
           architecture: x64
           cache: true
 
+      - name: Generate storage spike code
+        working-directory: tool/storage_spike
+        run: |
+          flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
       - name: Create temporary smoke app
         shell: bash
         run: |
