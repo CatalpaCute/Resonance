@@ -545,6 +545,168 @@ class LibraryDatabase extends _$LibraryDatabase {
     });
   }
 
+  /// Applies foreground refresh results to the latest database state.
+  ///
+  /// The network request is performed before this transaction starts. At
+  /// commit time the feed must still exist, retain the requested URL and
+  /// enabled state, and have the same last-fetched timestamp as the request
+  /// snapshot. This prevents deleted, edited, or superseded requests from
+  /// restoring stale feed data. Current feed configuration and article
+  /// read/bookmark state are always taken from SQLite.
+  Future<({
+    List<FeedSource> updatedSources,
+    List<Article> newArticles,
+  })> mergeManualRefreshResults({
+    required List<
+            ({
+              FeedSource source,
+              String? fetchedTitle,
+              String? fetchedSiteUrl,
+              String? fetchedIconUrl,
+              List<Article> articles,
+            })>
+        refreshes,
+    required DateTime fetchedAt,
+  }) async {
+    if (refreshes.isEmpty) {
+      return (
+        updatedSources: <FeedSource>[],
+        newArticles: <Article>[],
+      );
+    }
+
+    return transaction(() async {
+      final Map<String, FeedSource> feedsById = <String, FeedSource>{
+        for (final FeedSource source in await loadFeeds()) source.id: source,
+      };
+      final Set<String> refreshedSourceIds = refreshes
+          .map((refresh) => refresh.source.id)
+          .toSet();
+      final Set<String> candidateArticleIds = <String>{
+        for (final refresh in refreshes)
+          for (final Article candidate in refresh.articles) candidate.id,
+      };
+      final List<ArticleRow> existingRows = await (select(articles)
+            ..where(
+              (Articles table) => candidateArticleIds.isEmpty
+                  ? table.sourceId.isIn(refreshedSourceIds)
+                  : table.sourceId.isIn(refreshedSourceIds) |
+                      table.id.isIn(candidateArticleIds),
+            ))
+          .get();
+      final Map<String, Article> articlesById = <String, Article>{
+        for (final ArticleRow row in existingRows)
+          row.id: _articleFromRow(row),
+      };
+      final Map<String, Map<String, Article>> articlesBySourceAndUrl =
+          <String, Map<String, Article>>{};
+      for (final Article article in articlesById.values) {
+        final String url = article.url.trim();
+        if (url.isNotEmpty) {
+          articlesBySourceAndUrl
+              .putIfAbsent(article.sourceId, () => <String, Article>{})[url] =
+              article;
+        }
+      }
+
+      final DateTime normalizedFetchedAt = fetchedAt.toUtc();
+      final List<FeedSource> updatedSources = <FeedSource>[];
+      final Map<String, Article> changedArticlesById = <String, Article>{};
+      final List<Article> newArticles = <Article>[];
+
+      for (final refresh in refreshes) {
+        final FeedSource requestedSource = refresh.source;
+        final FeedSource? current = feedsById[requestedSource.id];
+        if (current == null ||
+            current.url != requestedSource.url ||
+            current.enabled != requestedSource.enabled ||
+            !_sameInstant(current.lastFetchedAt, requestedSource.lastFetchedAt)) {
+          continue;
+        }
+
+        final String? fetchedTitle = refresh.fetchedTitle?.trim();
+        final FeedSource updatedSource = current.copyWith(
+          title: current.title.trim().isEmpty &&
+                  fetchedTitle != null &&
+                  fetchedTitle.isNotEmpty
+              ? fetchedTitle
+              : current.title,
+          siteUrl: refresh.fetchedSiteUrl ?? current.siteUrl,
+          iconUrl: refresh.fetchedIconUrl ?? current.iconUrl,
+          lastFetchedAt: normalizedFetchedAt,
+        );
+        await into(feedSources).insertOnConflictUpdate(
+          _feedCompanion(updatedSource),
+        );
+        feedsById[updatedSource.id] = updatedSource;
+        updatedSources.add(updatedSource);
+
+        for (final Article candidate in refresh.articles) {
+          if (candidate.sourceId != updatedSource.id) {
+            throw StateError(
+              'Refresh article ${candidate.id} belongs to '
+              '${candidate.sourceId}, not ${updatedSource.id}.',
+            );
+          }
+
+          final Article? existingById = articlesById[candidate.id];
+          if (existingById != null &&
+              existingById.sourceId != candidate.sourceId) {
+            throw StateError(
+              'Refresh article ID collision for ${candidate.id}.',
+            );
+          }
+          final String candidateUrl = candidate.url.trim();
+          final Article? existing = existingById ??
+              (candidateUrl.isEmpty
+                  ? null
+                  : articlesBySourceAndUrl[candidate.sourceId]?[candidateUrl]);
+          final Article nextArticle = candidate.copyWith(
+            id: existing?.id ?? candidate.id,
+            publishedAt: candidate.publishedAt.toUtc(),
+            readState: existing?.readState ?? ArticleReadState.unread,
+            starred: existing?.starred ?? false,
+            savedForLater: existing?.savedForLater ?? false,
+          );
+
+          articlesById[nextArticle.id] = nextArticle;
+          if (existing == null) {
+            newArticles.add(nextArticle);
+          }
+          changedArticlesById[nextArticle.id] = nextArticle;
+
+          final String nextUrl = nextArticle.url.trim();
+          if (nextUrl.isNotEmpty) {
+            articlesBySourceAndUrl
+                .putIfAbsent(
+                  nextArticle.sourceId,
+                  () => <String, Article>{},
+                )[nextUrl] = nextArticle;
+          }
+        }
+      }
+
+      if (changedArticlesById.isNotEmpty) {
+        await batch((Batch batch) {
+          batch.insertAllOnConflictUpdate(
+            articles,
+            changedArticlesById.values
+                .map(_articleCompanion)
+                .toList(growable: false),
+          );
+        });
+      }
+
+      newArticles.sort(
+        (Article a, Article b) => b.publishedAt.compareTo(a.publishedAt),
+      );
+      return (
+        updatedSources: updatedSources,
+        newArticles: newArticles,
+      );
+    });
+  }
+
   bool _isAttemptMarkerExpired(String markerValue, DateTime nowUtc) {
     final DateTime? recordedAt = DateTime.tryParse(markerValue)?.toUtc();
     if (recordedAt == null) {
