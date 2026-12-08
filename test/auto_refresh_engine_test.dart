@@ -306,6 +306,61 @@ void main() {
       expect(persisted.articles, isEmpty);
     });
 
+    test('rejects results after the global refresh interval changes', () async {
+      await _expectRefreshSkippedForScheduleChange(
+        settings: ReaderSettings.defaults.copyWith(
+          autoRefreshMode: AutoRefreshMode.allOn,
+          globalAutoRefreshIntervalMinutes: 60,
+        ),
+        feed: FeedSource(
+          id: 'feed_1',
+          title: 'Feed One',
+          url: 'https://example.com/rss.xml',
+          enabled: true,
+          autoRefreshEnabled: false,
+          notificationEnabled: false,
+          autoRefreshIntervalMinutes: 60,
+        ),
+        mutate: (JsonStore store) => store.saveSettings(
+          ReaderSettings.defaults.copyWith(
+            autoRefreshMode: AutoRefreshMode.allOn,
+            globalAutoRefreshIntervalMinutes: 180,
+          ),
+        ),
+      );
+    });
+
+    test('rejects results after the per-feed refresh interval changes',
+        () async {
+      await _expectRefreshSkippedForScheduleChange(
+        settings: ReaderSettings.defaults.copyWith(
+          autoRefreshMode: AutoRefreshMode.partial,
+        ),
+        feed: FeedSource(
+          id: 'feed_1',
+          title: 'Feed One',
+          url: 'https://example.com/rss.xml',
+          enabled: true,
+          autoRefreshEnabled: true,
+          notificationEnabled: false,
+          autoRefreshIntervalMinutes: 60,
+        ),
+        mutate: (JsonStore store) => store.saveChanges(
+          feeds: <FeedSource>[
+            FeedSource(
+              id: 'feed_1',
+              title: 'Feed One',
+              url: 'https://example.com/rss.xml',
+              enabled: true,
+              autoRefreshEnabled: true,
+              notificationEnabled: false,
+              autoRefreshIntervalMinutes: 180,
+            ),
+          ],
+        ),
+      );
+    });
+
     test('aligns next refresh time to real-world boundaries', () {
       final DateTime now = DateTime.parse('2026-04-30T12:00:00Z');
       final ReaderSettings settings = ReaderSettings.defaults.copyWith(
@@ -445,6 +500,61 @@ void main() {
   });
 }
 
+
+
+Future<void> _expectRefreshSkippedForScheduleChange({
+  required ReaderSettings settings,
+  required FeedSource feed,
+  required Future<void> Function(JsonStore store) mutate,
+}) async {
+  final Directory directory = await Directory.systemTemp.createTemp();
+  final JsonStore foregroundStore =
+      JsonStore(documentsDirectoryResolver: () async => directory);
+  final JsonStore workerStore =
+      JsonStore(documentsDirectoryResolver: () async => directory);
+  final _PausedFeedRequest rssService = _PausedFeedRequest();
+  final AutoRefreshEngine worker = AutoRefreshEngine(
+    store: workerStore,
+    rssService: rssService,
+  );
+  try {
+    await foregroundStore.saveAll(
+      feeds: <FeedSource>[feed],
+      articles: <Article>[],
+      settings: settings,
+    );
+
+    final Future<AutoRefreshRunResult> running =
+        worker.refreshPersistedDueFeeds();
+    await rssService.started.future;
+    await mutate(foregroundStore);
+    rssService.response.complete(
+      ParsedFeedResult(
+        title: 'Feed One',
+        url: feed.url,
+        articles: <ParsedArticleDraft>[
+          ParsedArticleDraft(
+            title: 'Stale article',
+            url: 'https://example.com/stale-article',
+            publishedAt: DateTime.parse('2026-05-18T12:00:00Z'),
+          ),
+        ],
+      ),
+    );
+
+    final AutoRefreshRunResult result = await running;
+    final PersistedReaderState persisted = await foregroundStore.load();
+
+    expect(result.attemptedCount, 1);
+    expect(result.refreshedCount, 0);
+    expect(persisted.feeds.single.lastFetchedAt, isNull);
+    expect(persisted.articles, isEmpty);
+  } finally {
+    await worker.close();
+    await foregroundStore.close();
+    await directory.delete(recursive: true);
+  }
+}
 
 class _PausedFeedRequest extends RssService {
   final Completer<void> started = Completer<void>();
