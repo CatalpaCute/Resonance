@@ -12,7 +12,7 @@ class ProbeRows extends Table {
 
   @override
   List<Index> get indexes => <Index>[
-        Index('storage_probe_value_idx', <Column>[value]),
+        Index('storage_probe_value_idx', [value]),
       ];
 }
 
@@ -77,7 +77,7 @@ class StorageSpikeDatabase extends _$StorageSpikeDatabase {
 
   Future<List<int>> readProbeValues() async {
     final rows = await (select(probeRows)
-          ..orderBy([(ProbeRows row) => OrderingTerm.asc(row.value)]))
+          ..orderBy([(row) => OrderingTerm.asc(row.value)]))
         .get();
     return rows.map((row) => row.value).toList();
   }
