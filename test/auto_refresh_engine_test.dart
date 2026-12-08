@@ -1,11 +1,236 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rsstool/src/models/article.dart';
 import 'package:rsstool/src/models/feed_source.dart';
 import 'package:rsstool/src/models/reader_settings.dart';
 import 'package:rsstool/src/services/auto_refresh_engine.dart';
+import 'package:rsstool/src/services/json_store.dart';
+import 'package:rsstool/src/services/rss_service.dart';
 
 void main() {
   group('AutoRefreshEngine', () {
     final AutoRefreshEngine engine = AutoRefreshEngine.defaultInstance();
+
+    test(
+        'preserves article state changed while a background refresh is fetching',
+        () async {
+      final Directory directory = await Directory.systemTemp.createTemp();
+      final JsonStore foregroundStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final JsonStore workerStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final _PausedFeedRequest rssService = _PausedFeedRequest();
+      final AutoRefreshEngine worker = AutoRefreshEngine(
+        store: workerStore,
+        rssService: rssService,
+      );
+      addTearDown(() async {
+        await worker.close();
+        await foregroundStore.close();
+        await directory.delete(recursive: true);
+      });
+
+      final ReaderSettings settings = ReaderSettings.defaults.copyWith(
+        autoRefreshMode: AutoRefreshMode.allOn,
+      );
+      final FeedSource feed = FeedSource(
+        id: 'feed_1',
+        title: 'Feed One',
+        url: 'https://example.com/rss.xml',
+        enabled: true,
+        autoRefreshEnabled: false,
+        notificationEnabled: true,
+        autoRefreshIntervalMinutes: 60,
+      );
+      final Article article = Article(
+        id: 'article_1',
+        sourceId: feed.id,
+        title: 'Original title',
+        publishedAt: DateTime.parse('2026-05-18T12:00:00Z'),
+        url: 'https://example.com/article-1',
+        readState: ArticleReadState.unread,
+        starred: false,
+        savedForLater: false,
+      );
+      await foregroundStore.saveAll(
+        feeds: <FeedSource>[feed],
+        articles: <Article>[article],
+        settings: settings,
+      );
+
+      final Future<AutoRefreshRunResult> running =
+          worker.refreshPersistedDueFeeds();
+      await rssService.started.future;
+
+      await foregroundStore.saveChanges(
+        articles: <Article>[
+          article.copyWith(
+            readState: ArticleReadState.read,
+            starred: true,
+            savedForLater: true,
+          ),
+        ],
+      );
+      rssService.response.complete(
+        ParsedFeedResult(
+          title: 'Feed One',
+          url: feed.url,
+          articles: <ParsedArticleDraft>[
+            ParsedArticleDraft(
+              title: 'Updated title',
+              url: article.url,
+              publishedAt: article.publishedAt,
+            ),
+          ],
+        ),
+      );
+
+      final AutoRefreshRunResult result = await running;
+      final PersistedReaderState persisted = await foregroundStore.load();
+
+      expect(result.refreshedCount, 1);
+      expect(persisted.articles.single.title, 'Updated title');
+      expect(persisted.articles.single.readState, ArticleReadState.read);
+      expect(persisted.articles.single.starred, isTrue);
+      expect(persisted.articles.single.savedForLater, isTrue);
+    });
+
+    test('does not recreate a feed deleted while its refresh is fetching',
+        () async {
+      final Directory directory = await Directory.systemTemp.createTemp();
+      final JsonStore foregroundStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final JsonStore workerStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final _PausedFeedRequest rssService = _PausedFeedRequest();
+      final AutoRefreshEngine worker = AutoRefreshEngine(
+        store: workerStore,
+        rssService: rssService,
+      );
+      addTearDown(() async {
+        await worker.close();
+        await foregroundStore.close();
+        await directory.delete(recursive: true);
+      });
+
+      final ReaderSettings settings = ReaderSettings.defaults.copyWith(
+        autoRefreshMode: AutoRefreshMode.allOn,
+      );
+      final FeedSource feed = FeedSource(
+        id: 'feed_1',
+        title: 'Feed One',
+        url: 'https://example.com/rss.xml',
+        enabled: true,
+        autoRefreshEnabled: false,
+        notificationEnabled: false,
+        autoRefreshIntervalMinutes: 60,
+      );
+      await foregroundStore.saveAll(
+        feeds: <FeedSource>[feed],
+        articles: <Article>[],
+        settings: settings,
+      );
+
+      final Future<AutoRefreshRunResult> running =
+          worker.refreshPersistedDueFeeds();
+      await rssService.started.future;
+
+      await foregroundStore.saveChanges(
+        feeds: <FeedSource>[],
+        articles: <Article>[],
+      );
+      rssService.response.complete(
+        ParsedFeedResult(
+          title: 'Feed One',
+          url: feed.url,
+          articles: <ParsedArticleDraft>[
+            ParsedArticleDraft(
+              title: 'Late article',
+              url: 'https://example.com/late-article',
+              publishedAt: DateTime.parse('2026-05-18T12:00:00Z'),
+            ),
+          ],
+        ),
+      );
+
+      final AutoRefreshRunResult result = await running;
+      final PersistedReaderState persisted = await foregroundStore.load();
+
+      expect(result.attemptedCount, 1);
+      expect(result.refreshedCount, 0);
+      expect(persisted.feeds, isEmpty);
+      expect(persisted.articles, isEmpty);
+    });
+
+    test('does not commit a result after automatic refresh is disabled',
+        () async {
+      final Directory directory = await Directory.systemTemp.createTemp();
+      final JsonStore foregroundStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final JsonStore workerStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final _PausedFeedRequest rssService = _PausedFeedRequest();
+      final AutoRefreshEngine worker = AutoRefreshEngine(
+        store: workerStore,
+        rssService: rssService,
+      );
+      addTearDown(() async {
+        await worker.close();
+        await foregroundStore.close();
+        await directory.delete(recursive: true);
+      });
+
+      final ReaderSettings settings = ReaderSettings.defaults.copyWith(
+        autoRefreshMode: AutoRefreshMode.allOn,
+      );
+      final FeedSource feed = FeedSource(
+        id: 'feed_1',
+        title: 'Feed One',
+        url: 'https://example.com/rss.xml',
+        enabled: true,
+        autoRefreshEnabled: false,
+        notificationEnabled: false,
+        autoRefreshIntervalMinutes: 60,
+      );
+      await foregroundStore.saveAll(
+        feeds: <FeedSource>[feed],
+        articles: <Article>[],
+        settings: settings,
+      );
+
+      final Future<AutoRefreshRunResult> running =
+          worker.refreshPersistedDueFeeds();
+      await rssService.started.future;
+
+      await foregroundStore.saveSettings(
+        settings.copyWith(autoRefreshMode: AutoRefreshMode.allOff),
+      );
+      rssService.response.complete(
+        ParsedFeedResult(
+          title: 'Feed One',
+          url: feed.url,
+          articles: <ParsedArticleDraft>[
+            ParsedArticleDraft(
+              title: 'Late article',
+              url: 'https://example.com/late-article',
+              publishedAt: DateTime.parse('2026-05-18T12:00:00Z'),
+            ),
+          ],
+        ),
+      );
+
+      final AutoRefreshRunResult result = await running;
+      final PersistedReaderState persisted = await foregroundStore.load();
+
+      expect(result.attemptedCount, 1);
+      expect(result.refreshedCount, 0);
+      expect(persisted.settings.autoRefreshMode, AutoRefreshMode.allOff);
+      expect(persisted.feeds.single.lastFetchedAt, isNull);
+      expect(persisted.feeds.single.lastAutoRefreshAttemptAt, isNotNull);
+      expect(persisted.articles, isEmpty);
+    });
 
     test('aligns next refresh time to real-world boundaries', () {
       final DateTime now = DateTime.parse('2026-04-30T12:00:00Z');
@@ -144,4 +369,18 @@ void main() {
       );
     });
   });
+}
+
+
+class _PausedFeedRequest extends RssService {
+  final Completer<void> started = Completer<void>();
+  final Completer<ParsedFeedResult> response = Completer<ParsedFeedResult>();
+
+  @override
+  Future<ParsedFeedResult> fetchFeed(String rawUrl) {
+    if (!started.isCompleted) {
+      started.complete();
+    }
+    return response.future;
+  }
 }
