@@ -169,7 +169,11 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   Future<List<Article>> loadArticles() async {
-    final rows = await select(articles).get();
+    final rows = await (select(articles)
+          ..orderBy(<OrderingTerm Function(Articles)>[
+            (Articles table) => OrderingTerm.desc(table.publishedAt),
+          ]))
+        .get();
     return rows.map<Article>(_articleFromRow).toList(growable: false);
   }
 
