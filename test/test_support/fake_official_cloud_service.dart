@@ -81,11 +81,7 @@ class FakeOfficialCloudService implements OfficialCloudService {
       throw const CloudServiceException(CloudServiceErrorKind.network);
     }
     return articlesByIdentityCode[identityCode] ??
-        <String, dynamic>{
-          'identityCode': identityCode,
-          'updatedAt': DateTime.now().toIso8601String(),
-          'articles': <Object>[],
-        };
+        (throw const CloudServiceException(CloudServiceErrorKind.notFound));
   }
 
   @override
@@ -95,11 +91,7 @@ class FakeOfficialCloudService implements OfficialCloudService {
       throw const CloudServiceException(CloudServiceErrorKind.network);
     }
     return feedsByIdentityCode[identityCode] ??
-        <String, dynamic>{
-          'identityCode': identityCode,
-          'updatedAt': DateTime.now().toIso8601String(),
-          'feeds': <Object>[],
-        };
+        (throw const CloudServiceException(CloudServiceErrorKind.notFound));
   }
 
   @override
