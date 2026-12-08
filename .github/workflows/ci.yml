@@ -37,6 +37,20 @@ jobs:
       - name: Install application dependencies
         run: flutter pub get
 
+      - name: Generate application Drift code
+        run: dart run build_runner build
+
+      - name: Upload resolved lockfile and generated database code
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonance-library-storage-${{ github.sha }}
+          path: |
+            pubspec.lock
+            lib/src/storage/library_database.g.dart
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Analyze application
         run: flutter analyze --fatal-infos
 
