@@ -1,18 +1,19 @@
 # Resonance
 
 <p align="center">
-  <strong>回响 · Resonance</strong><br />
-  本地优先的跨平台 RSS 阅读器 · A local-first, cross-platform RSS reader.
+  <strong>回声 · Resonance</strong><br/>
+  A local-first RSS reader built with Flutter for desktop and mobile.
 </p>
 
 <p align="center">
-  <a href="#中文">中文</a> · <a href="#english">English</a> · <a href="https://github.com/CatalpaCute/Resonance/releases">下载 / Download</a>
+  <a href="#中文">中文</a> · <a href="#english">English</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/CatalpaCute/Resonance/releases"><img src="https://img.shields.io/github/v/release/CatalpaCute/Resonance?display_name=tag" alt="Latest release" /></a>
-  <a href="https://flutter.dev/"><img src="https://img.shields.io/badge/Flutter-3.41.9-02569B?logo=flutter&logoColor=white" alt="Flutter CI version" /></a>
-  <img src="https://img.shields.io/badge/Release-Android%20%7C%20Windows%20%7C%20Linux-6C757D" alt="Automated release platforms" />
+  <a href="https://github.com/CatalpaCute/Resonance/releases"><img src="https://img.shields.io/github/v/release/CatalpaCute/Resonance?display_name=tag" alt="Latest Release" /></a>
+  <img src="https://img.shields.io/badge/Flutter-3.4%2B-02569B?logo=flutter&logoColor=white" alt="Flutter 3.4+" />
+  <img src="https://img.shields.io/badge/Dart-3.4%2B-0175C2?logo=dart&logoColor=white" alt="Dart 3.4+" />
+  <img src="https://img.shields.io/badge/platform-Android%20%7C%20HarmonyOS%20%7C%20Windows%20%7C%20Linux-6C757D" alt="Platforms" />
 </p>
 
 ---
@@ -21,141 +22,129 @@
 
 ### 项目简介
 
-**Resonance（回响）** 是一款使用 Flutter 构建的本地优先 RSS / Atom 阅读器，面向桌面和移动端。它希望提供一个安静、可自定义的个人阅读工作台：集中管理订阅、获取更新、搜索文章、整理阅读状态，并以适合自己的排版阅读内容。
+**Resonance（回声）** 是一个使用 Flutter 构建的 **local RSS 阅读器**。  
+它是一个一个轻量、安静的个人阅读工作台：管理订阅、拉取内容、筛选未读、沉浸阅读，并把阅读状态与设置保存在本地。
 
-订阅、文章、阅读状态和偏好设置默认保存在设备本地，不注册账户也可以使用核心阅读功能。需要在设备之间迁移内容时，可以选择官方云或自托管 WebDAV 服务。云服务、自动云端上传及自动刷新默认关闭，由用户自行开启。
+当前项目已经完成 RSS / Atom 订阅解析、本地 JSON 持久化、桌面三栏阅读工作区、移动端适配、文章富文本渲染与文本模式、主题与语言切换、HarmonyOS / OpenHarmony 打包骨架等核心能力，已经具备比较完整的阅读闭环。
 
-### 功能特性
+### 项目定位
 
-#### 订阅与内容获取
+Resonance 不是“什么都做”的内容平台，而是一个偏个人效率和阅读体验的 RSS 阅读器。  
+它的重点是：
 
-- 添加、编辑、删除、重排订阅源；支持单独刷新及全部刷新。
-- 支持 RSS / Atom 解析、订阅源图标、发布时间和作者信息。
-- 处理常见字符编码、相对链接、懒加载图片，并将部分 iframe / 视频转换为可点击链接。
-- 按时间浏览全部文章或指定订阅源；支持未读筛选。
-- 本地全局搜索：匹配订阅名称、地址及文章标题、作者、摘要和已有正文，按相关性排序；桌面支持 `Ctrl + K` 聚焦搜索框。
+- 用 Flutter 同时覆盖桌面端与移动端
+- 保持 local-first，减少外部依赖
+- 用更清晰的界面组织订阅、文章列表和阅读详情
+- 让项目可以在现有基础上持续扩展，例如同步、通知、引导、字体调节等能力
 
-#### 阅读与整理
+### Features
 
-- 已读 / 未读、收藏、稍后读及完成稍后读操作。
-- 富文本与纯文本阅读，支持图片、代码块及打开原文链接。
-- 阅读进度百分比及估算字符数；当前进度用于阅读时展示，并非跨会话书签。
-- 多档字号、行距和桌面正文宽度设置。
-- 桌面三栏工作区与聚焦阅读模式，可调整文章列表宽度、折叠侧栏。
-- 移动端单栏 / 多栏布局及自适应、抽屉、Rail 导航模式。
-- 多种主题（含 Material You 动态配色）、浅色 / 深色 / 跟随系统、列表密度、内容层次及模糊效果设置。
-- 简体中文、繁体中文、English，支持跟随系统语言。
+#### 已实现
 
-#### 自动刷新与通知
+- 手动添加、编辑、删除、刷新、重排订阅源
+- 支持 RSS / Atom 解析
+- 本地 JSON 持久化保存订阅、文章、阅读状态与设置
+- 文章按发布时间倒序展示
+- 已读 / 未读、收藏、稍后读
+- 未读筛选
+- 桌面端三栏工作区：订阅源、文章列表、阅读面板，阅读面板支持顶部进度栏与模糊效果
+- 移动端适配，支持抽屉 / rail / 自适应侧栏模式
+- 文章支持富文本阅读与纯文本阅读模式
+- 支持换行、图片等媒体适配
+- 安卓状态栏沉浸
+- 订阅源页部分和添加订阅合并
+- 支持主题切换，并已提供当前主题方案
+- 支持界面语言切换：简体中文 / 繁体中文 / English
+- HarmonyOS / OpenHarmony HAP 工程骨架与打包说明
+- Windows 桌面端窗口样式适配
+- [x] 订阅源文章页选择
 
-- 支持全部关闭、按订阅源开启、全部开启三种刷新模式；全部开启时使用全局间隔，按源开启时使用独立间隔。
-- 提供 15 分钟至 7 天的预设间隔，默认间隔为 24 小时。
-- 按订阅源配置通知，支持按来源汇总、逐篇通知及精简通知；点击通知可进入对应内容。
-- Android 使用 WorkManager 调度后台刷新，Windows 支持启用自动刷新后的托盘驻留，Linux 支持应用运行期间的定时刷新。
+#### 计划中
 
-后台任务的实际执行时间取决于系统调度、网络、通知权限及电源管理策略，不保证精确到点执行。
+- [ ] 订阅源内选择是否通知
+- [ ] 设置页面独立
+- [ ] 添加更多主题，并进一步优化 UI
+- [ ] WebDAV 同步
+- [ ] 自动更新订阅，提醒
+- [ ] 字体大小 px 调节
+- [ ] 新手引导 + 动画
+- [ ] OPML 导入 / 导出
+- [ ] ~~完整的全文内容提取（远期调整）~~
+- [ ] 文章搜索
 
-#### 本地资料库与可选云服务
+### 技术栈
 
-- 本地 JSON 持久化：订阅、文章、阅读状态、设置及本地账户资料。
-- 14 位身份码创建与登录、昵称、头像、退出登录，以及部分账户资料的离线补传。
-- 官方云服务与私有 WebDAV 服务；可选择官方身份 + 私有内容，或在高级模式下将身份与内容均存放于私有服务。
-- 手动上传 / 下载订阅、文章及相关阅读状态、头像；支持内容变更后的防抖自动上传及云端操作状态显示。
+- **Flutter** + **Dart**
+- `http`
+- `xml`
+- `flutter_widget_from_html_core`
+- `path_provider`
+- `url_launcher`
+- `window_manager`
+- OpenHarmony Flutter SDK（HarmonyOS / OpenHarmony 打包）
 
-**当前同步边界：** 云端内容以集合快照上传，手动下载会替换本地订阅和文章，而非合并两台设备的修改。自动同步目前主要是自动上传，不是具备冲突解决的双向增量同步。恢复前请备份本地资料；妥善保管身份码与 WebDAV 凭据。退出登录不会清除本地资料库。
+### 项目结构
 
-### 平台支持
+```text
+lib/
+├─ main.dart                  # 应用入口
+└─ src/
+   ├─ localization/           # 语言模式与文案
+   ├─ models/                 # 文章、订阅源、路由、设置
+   ├─ services/               # JSON 持久化、RSS / Atom 解析
+   ├─ state/                  # ReaderController 状态管理
+   ├─ theme/                  # 主题与调色板
+   └─ ui/                     # 应用壳层、页面、组件
+ohos/                         # HarmonyOS / OpenHarmony Stage 模型工程
+```
 
-| 平台 | 构建与发布 | 自动刷新 |
-| --- | --- | --- |
-| Android | Release APK（通用包及分 ABI 包） | 前台及 WorkManager 后台调度 |
-| Windows | x64 Release ZIP | 应用运行及托盘驻留 |
-| Linux | x64 Release ZIP | 应用运行期间 |
-| HarmonyOS / OpenHarmony | HAP 工程骨架，需适配 SDK 手动构建 | 暂无专用刷新服务 |
-| iOS / macOS / Web | 保留平台工程，未纳入正式发布流程 | 未承诺支持 |
-
-各平台的通知、后台运行及插件能力可能不同。平台工程存在并不代表已通过完整的兼容性验证。
-
-### 安装与使用
-
-前往 [GitHub Releases](https://github.com/CatalpaCute/Resonance/releases) 下载对应平台的产物：Android 优先选择匹配设备架构的 APK，不确定时选择 universal；Windows 和 Linux 解压 ZIP 后运行应用（Linux 需要系统 GTK 等运行库）。
-
-首次使用可直接添加 RSS / Atom 订阅地址并刷新文章，无需登录。在设置中调整阅读排版、主题、自动刷新、通知及云服务。
-
-### 开发与构建
-
-推荐使用与当前发布工作流一致的 Flutter **3.41.9**；Dart 随 Flutter SDK 提供，具体依赖约束以 [`pubspec.yaml`](pubspec.yaml) 和 `pubspec.lock` 为准。
+### 运行方式
 
 ```bash
-git clone https://github.com/CatalpaCute/Resonance.git
-cd Resonance
 flutter pub get
 flutter run
 ```
 
-本地运行可不配置官方云。如需接入自己的官方云兼容服务：
-
-```bash
-flutter run --dart-define=OFFICIAL_CLOUD_BASE_URL=https://your-worker.example.com
-```
-
-检查与测试：
+### 常用检查
 
 ```bash
 flutter analyze
 flutter test
 ```
 
-在相应的平台开发环境中构建：
+### 构建
+
+#### Android
 
 ```bash
 flutter build apk --release
-flutter build windows --release
-flutter build linux --release
 ```
 
-HarmonyOS / OpenHarmony 需要适配版 Flutter SDK：
+#### Windows
+
+```bash
+flutter build windows --release
+```
+
+#### HarmonyOS / OpenHarmony
+
+仓库已提供 `ohos/` 工程骨架，需要使用 OpenHarmony 适配版 Flutter SDK 构建：
 
 ```bash
 flutter build hap --release --target-platform ohos-arm64
 ```
 
-发布工作流由 `release.published` 触发，自动构建 Android（universal、arm64-v8a、armeabi-v7a、x86_64）、Linux x64 和 Windows x64 产物并上传至 Release；Android 构建包含测试步骤。正式发布需要配置 Android 签名 Secrets 和 `OFFICIAL_CLOUD_BASE_URL` 仓库变量。
+插件兼容性、签名和环境配置见 [HarmonyOS / OpenHarmony 打包适配](docs/harmony-os-build.md)。
 
-相关文档：[自动发布](docs/github-actions-release.md) · [官方云配置](docs/official-cloud-release-variable.md) · [HarmonyOS 打包](docs/harmony-os-build.md)。
+### 发布说明
 
-### 工程结构
+仓库当前已经整理了基于 GitHub Release 的发布流程。  
+正式发布时可自动构建：
 
-```text
-lib/
-├── main.dart                 # 应用入口与平台服务初始化
-└── src/
-    ├── localization/         # 多语言与界面文案
-    ├── models/               # 订阅、文章、设置、账户等模型
-    ├── services/             # RSS、JSON 存储、刷新、通知及云服务
-    ├── state/                # ReaderController 与应用状态
-    ├── theme/                # 主题与视觉系统
-    ├── ui/                   # 响应式工作区、页面及组件
-    └── utils/                # 全局搜索、阅读进度计算
-test/                        # 单元及 Widget 测试
-docs/                        # 构建与发布文档
-.github/workflows/           # GitHub Release 构建
-```
+- Android Release APK
+- Windows Release ZIP
 
-技术栈：Flutter / Dart、`http`、`xml`、`flutter_widget_from_html_core`、`path_provider`、`url_launcher`、`dynamic_color`、`window_manager`、`tray_manager`、`workmanager`、`flutter_local_notifications`、`file_selector`、`image`。
-
-### 后续方向
-
-以下是尚未完成的能力或建议继续完善的方向，不代表已确定的发布日期：
-
-- OPML 导入 / 导出与订阅迁移。
-- 更完善的订阅发现、新手引导和内容管理。
-- 全文内容提取（当前阅读器主要展示订阅源提供的内容）。
-- 本地存储可靠性、历史文章管理和大规模资料库性能。
-- 云端双向增量同步、冲突处理及凭据安全存储。
-- 更多实机兼容性验证与发布质量保障。
-
-欢迎通过 [Issues](https://github.com/CatalpaCute/Resonance/issues) 提交问题和建议。
+HarmonyOS / OpenHarmony HAP 目前作为手动或专用 CI 构建路径维护，需要使用对应 Flutter SDK 与签名配置。
 
 ---
 
@@ -163,122 +152,127 @@ docs/                        # 构建与发布文档
 
 ### Overview
 
-**Resonance** is a local-first RSS / Atom reader built with Flutter for desktop and mobile. It is designed as a quiet, customizable personal reading workspace: manage subscriptions, fetch updates, search articles, organize reading states, and read with your preferred typography.
+**Resonance** is a **local-first RSS reader** built with Flutter.  
+It is designed as a lightweight personal reading workspace: manage subscriptions, fetch articles, filter unread items, read in a focused interface, and keep reading state and preferences locally instead of relying on an account system or backend service.
 
-Subscriptions, articles, reading states, and preferences are stored on the device by default. Core reading features do not require an account. Official cloud and self-hosted WebDAV services are optional for transferring content between devices. Cloud services, automatic cloud uploads, and automatic feed refresh are disabled by default.
+At its current stage, the project already includes RSS / Atom parsing, local JSON persistence, a desktop three-pane reading workspace, mobile adaptation, rich article rendering with text-only fallback, theme / language switching, and a HarmonyOS / OpenHarmony packaging scaffold. In other words, the core reading loop is already in place.
+
+### Positioning
+
+Resonance is not trying to be an all-in-one content platform.  
+It is a reading-focused product with a few clear priorities:
+
+- one Flutter codebase for desktop and mobile
+- a local-first foundation with minimal external dependency
+- a cleaner structure for subscriptions, article lists, and reading detail
+- room for future expansion such as sync, notifications, onboarding, and typography controls
 
 ### Features
 
-#### Subscriptions and discovery
+#### Implemented
 
-- Add, edit, remove, reorder, and refresh individual feeds or all feeds.
-- RSS / Atom parsing, source icons, publication dates, and authors.
-- Common character encodings, relative links, lazy-loaded images, and clickable placeholders for some iframe / video embeds.
-- Chronological article lists, source-specific views, and unread filtering.
-- Local global search across source names and addresses, article titles, authors, summaries, and available body text, with relevance ranking. Press `Ctrl + K` to focus desktop search.
+- Manual feed management: add, edit, delete, refresh, and reorder sources
+- RSS / Atom support
+- Local JSON persistence for feeds, articles, reading state, and settings
+- Reverse chronological article list
+- Read / unread, starred, and read-later actions
+- Unread-only filtering
+- Desktop three-pane workspace: sources, article list, and reader panel with a progress toolbar and blur effects
+- Mobile adaptation with drawer / rail / adaptive sidebar modes
+- Rich article rendering with a text-only reading mode
+- Better media adaptation, including line breaks and images
+- Immersive Android status bar
+- Updated Android package name
+- Merged subscription management with the add-subscription flow
+- Theme switching with the current built-in theme set
+- Interface language switching: Simplified Chinese / Traditional Chinese / English
+- HarmonyOS / OpenHarmony HAP project scaffold and build notes
+- Windows desktop window styling support
 
-#### Reading and organization
+#### Planned
 
-- Read / unread states, starred articles, read-later lists, and a read-later completion action.
-- Rich-text and text-only reading, images, code blocks, and original article links.
-- Reading percentage and estimated character counts; progress is displayed during reading rather than stored as a cross-session bookmark.
-- Adjustable font size, line height, and desktop content width.
-- Desktop three-pane workspace and focused reader, resizable article list, and collapsible sidebar.
-- Mobile single-pane / multi-pane layouts, adaptive navigation, drawer, and rail modes.
-- Multiple themes (including Material You dynamic color), light / dark / system appearance, list density, content surface, and blur settings.
-- Simplified Chinese, Traditional Chinese, English, and system language selection.
+- [ ] Per-source notification toggle
+- [ ] Source-specific article page selection
+- [ ] A more independent settings page
+- [ ] More themes and further UI refinement
+- [ ] WebDAV sync
+- [ ] Automatic subscription refresh and reminders
+- [ ] Adjustable font size in px
+- [ ] Onboarding flow and animations
+- [ ] OPML import / export
+- [ ] Better full-content extraction
+- [ ] Article search
 
-#### Automatic refresh and notifications
+### Tech stack
 
-- All-off, per-source, and all-on refresh modes, with global intervals in all-on mode and individual intervals in per-source mode.
-- Preset refresh intervals from 15 minutes to 7 days, with a default interval of 24 hours.
-- Per-source notifications, source summaries, per-article notifications, and minimal notifications, with navigation to the corresponding content.
-- Android WorkManager background scheduling, Windows tray operation when automatic refresh is enabled, and Linux refresh while the app is running.
+- **Flutter** + **Dart**
+- `http`
+- `xml`
+- `flutter_widget_from_html_core`
+- `path_provider`
+- `url_launcher`
+- `window_manager`
+- OpenHarmony Flutter SDK for HarmonyOS / OpenHarmony packaging
 
-Actual background execution depends on OS scheduling, network access, notification permissions, and power management; exact timing is not guaranteed.
+### Project structure
 
-#### Local library and optional cloud services
+```text
+lib/
+├─ main.dart                  # app entry
+└─ src/
+   ├─ localization/           # language mode and strings
+   ├─ models/                 # article, feed source, route, settings
+   ├─ services/               # JSON persistence and RSS / Atom parsing
+   ├─ state/                  # ReaderController state management
+   ├─ theme/                  # themes and palette
+   └─ ui/                     # app shell, views, widgets
+ohos/                         # HarmonyOS / OpenHarmony Stage-model project
+```
 
-- Local JSON persistence for feeds, articles, reading states, settings, and account profiles.
-- 14-character identity codes, profile names, avatars, sign-out, and deferred synchronization of some account changes made offline.
-- Official cloud or private WebDAV; official identity with private content, or private identity and content in advanced mode.
-- Manual upload and download of feeds, articles with reading states, and avatars; debounced automatic content uploads and cloud operation status.
-
-**Current synchronization limits:** Cloud content is uploaded as collection snapshots. Manual downloads replace local feeds and articles rather than merging independent changes from multiple devices. Automatic synchronization is primarily automatic upload, not conflict-aware bidirectional incremental sync. Back up local data before restoring, protect your identity code and WebDAV credentials, and note that signing out does not erase the local library.
-
-### Platform support
-
-| Platform | Build and distribution | Automatic refresh |
-| --- | --- | --- |
-| Android | Release APKs (universal and ABI-specific) | Foreground and WorkManager background scheduling |
-| Windows | x64 release ZIP | While running, including tray mode |
-| Linux | x64 release ZIP | While the app is running |
-| HarmonyOS / OpenHarmony | HAP scaffold; manual build with adapted SDK | No dedicated refresh service |
-| iOS / macOS / Web | Project scaffolds; not in the formal release workflow | Not guaranteed |
-
-Notification, background execution, and plugin capabilities differ by platform. A platform scaffold does not imply complete compatibility testing.
-
-### Installation and usage
-
-Download the appropriate artifact from [GitHub Releases](https://github.com/CatalpaCute/Resonance/releases). On Android, select the matching ABI or the universal APK. On Windows and Linux, extract the ZIP and run the application (Linux requires system runtime libraries such as GTK).
-
-Add an RSS / Atom feed URL and refresh articles to get started without signing in. Use Settings to configure typography, themes, refresh, notifications, and optional cloud services.
-
-### Development and builds
-
-Use Flutter **3.41.9** to match the current release workflow. Dart is included in Flutter; see [`pubspec.yaml`](pubspec.yaml) and `pubspec.lock` for dependency constraints.
+### Getting started
 
 ```bash
-git clone https://github.com/CatalpaCute/Resonance.git
-cd Resonance
 flutter pub get
 flutter run
 ```
 
-Local development does not require official cloud configuration. To use a compatible official cloud endpoint:
-
-```bash
-flutter run --dart-define=OFFICIAL_CLOUD_BASE_URL=https://your-worker.example.com
-```
-
-Checks and tests:
+### Useful checks
 
 ```bash
 flutter analyze
 flutter test
 ```
 
-Build on the appropriate host environment:
+### Build
+
+#### Android
 
 ```bash
 flutter build apk --release
-flutter build windows --release
-flutter build linux --release
 ```
 
-HarmonyOS / OpenHarmony requires an adapted Flutter SDK:
+#### Windows
+
+```bash
+flutter build windows --release
+```
+
+#### HarmonyOS / OpenHarmony
+
+The repository includes an `ohos/` scaffold. Build it with an OpenHarmony-enabled Flutter SDK:
 
 ```bash
 flutter build hap --release --target-platform ohos-arm64
 ```
 
-The `release.published` workflow builds Android APKs (universal, arm64-v8a, armeabi-v7a, x86_64), Linux x64 and Windows x64 archives, and uploads them to the Release. The Android build includes a test step. Formal releases require Android signing secrets and the `OFFICIAL_CLOUD_BASE_URL` repository variable.
+See [HarmonyOS / OpenHarmony packaging](docs/harmony-os-build.md) for plugin compatibility, signing, and environment notes.
 
-Documentation: [Release automation](docs/github-actions-release.md) · [Official cloud configuration](docs/official-cloud-release-variable.md) · [HarmonyOS packaging](docs/harmony-os-build.md).
+### Release notes
 
-### Project structure and technology
+The repository is already structured around a GitHub Release based build flow.  
+For formal releases, it can build:
 
-See the project tree in the Chinese section above. The app uses Flutter / Dart with `http`, `xml`, `flutter_widget_from_html_core`, `path_provider`, `url_launcher`, `dynamic_color`, `window_manager`, `tray_manager`, `workmanager`, `flutter_local_notifications`, `file_selector`, and `image`.
+- Android Release APK
+- Windows Release ZIP
 
-### Future directions
-
-These capabilities are not complete or are areas for further improvement; they do not imply a committed release date.
-
-- OPML import / export and subscription migration.
-- Improved feed discovery, onboarding, and content management.
-- Full-text extraction (the current reader primarily displays feed-provided content).
-- Local storage reliability, article retention, and performance with large libraries.
-- Bidirectional incremental cloud synchronization, conflict resolution, and secure credential storage.
-- Further device compatibility testing and release quality assurance.
-
-Feedback and bug reports are welcome via [Issues](https://github.com/CatalpaCute/Resonance/issues).
+HarmonyOS / OpenHarmony HAP is currently maintained as a manual or dedicated-CI build path and requires the matching Flutter SDK and signing config.
