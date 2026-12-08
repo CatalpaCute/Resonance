@@ -4,6 +4,7 @@ import '../../localization/app_strings.dart';
 import '../../models/app_route.dart';
 import '../../state/reader_controller.dart';
 import '../../theme/app_theme.dart';
+import 'motion.dart';
 import 'user_avatar.dart';
 
 const Duration _sidebarAnimationDuration = Duration(milliseconds: 280);
@@ -242,8 +243,9 @@ class _NavItem extends StatelessWidget {
                         if (badge != null)
                           Padding(
                             padding: const EdgeInsets.only(left: 8),
-                            child: Text(
+                            child: FluidNumericText(
                               badge!,
+                              alignment: Alignment.centerRight,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 color: theme.colorScheme.primary,
                                 fontWeight: FontWeight.w700,

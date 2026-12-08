@@ -9,6 +9,7 @@ import '../../models/user_profile.dart';
 import '../../services/private_webdav_service.dart';
 import '../../state/reader_controller.dart';
 import '../../theme/app_theme.dart';
+import '../widgets/motion.dart';
 import '../widgets/user_avatar.dart';
 
 class AccountSettingsView extends StatefulWidget {
@@ -526,7 +527,7 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
       text: controller.currentUser?.displayName ?? '',
     );
 
-    final String? nextValue = await showDialog<String>(
+    final String? nextValue = await showFluidDialog<String>(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(

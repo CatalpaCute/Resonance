@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -22,12 +25,16 @@ class ArticleReaderPanel extends StatelessWidget {
     required this.compact,
     this.animateEntrance = true,
     this.onBack,
+    this.focusMode = false,
+    this.onToggleFocusMode,
   });
 
   final ReaderController controller;
   final bool compact;
   final bool animateEntrance;
   final VoidCallback? onBack;
+  final bool focusMode;
+  final VoidCallback? onToggleFocusMode;
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +47,8 @@ class ArticleReaderPanel extends StatelessWidget {
         article: article,
         animateEntrance: animateEntrance,
         onBack: onBack,
+        focusMode: focusMode,
+        onToggleFocusMode: onToggleFocusMode,
         showReadLaterDone: showReadLaterDone,
         onOpenOriginal: _openOriginal,
       );
@@ -83,6 +92,8 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
   static const double _bottomBarBaseHeight = 58;
 
   final ScrollController _scrollController = ScrollController();
+  bool _bottomBarVisible = true;
+  double _lastScrollOffset = 0;
   ReaderProgressEstimate _progress = const ReaderProgressEstimate(
     currentCharacters: 0,
     totalCharacters: 0,
@@ -107,6 +118,8 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.article?.id != widget.article?.id) {
       _progress = _initialProgressFor(widget.article);
+      _bottomBarVisible = true;
+      _lastScrollOffset = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
           return;
@@ -204,6 +217,11 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
                               .completeReadLaterArticle(article)
                           : null,
                     ),
+                    _ArticleAdjacentPager(
+                      controller: widget.controller,
+                      article: article,
+                      compact: true,
+                    ),
                   ],
                 ),
               ),
@@ -215,17 +233,35 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
           right: 0,
           bottom: 0,
           height: bottomBarHeight,
-          child: _MobileReaderBottomBar(
-            article: article,
-            progress: _progress,
-            blurEnabled: widget.controller.settings.blurEffectsEnabled,
-            baseColor: palette.shellBackground,
-            bottomInset: bottomInset,
-            onReadToggle: () => widget.controller.toggleReadState(article),
-            onStarToggle: () => widget.controller.toggleStarred(article),
-            onReadLaterToggle: () =>
-                widget.controller.toggleSavedForLater(article),
-            onOpenOriginal: () => widget.onOpenOriginal(article.url),
+          child: IgnorePointer(
+            ignoring: !_bottomBarVisible,
+            child: AnimatedSlide(
+              offset: _bottomBarVisible ? Offset.zero : const Offset(0, 1.15),
+              duration: kFluidMotionFastDuration,
+              curve: kFluidMotionCurve,
+              child: AnimatedOpacity(
+                opacity: _bottomBarVisible ? 1 : 0,
+                duration: kFluidMotionFastDuration,
+                curve: kFluidMotionCurve,
+                child: _MobileReaderBottomBar(
+                  article: article,
+                  progress: _progress,
+                  blurEnabled: widget.controller.settings.blurEffectsEnabled,
+                  baseColor: palette.shellBackground,
+                  bottomInset: bottomInset,
+                  onReadToggle: () => widget.controller.toggleReadState(article),
+                  onStarToggle: () => widget.controller.toggleStarred(article),
+                  onReadLaterToggle: () =>
+                      widget.controller.toggleSavedForLater(article),
+                  onTypographyPressed: () => _showReaderTypographySheet(
+                    context,
+                    widget.controller,
+                    compact: true,
+                  ),
+                  onOpenOriginal: () => widget.onOpenOriginal(article.url),
+                ),
+              ),
+            ),
           ),
         ),
       ],
@@ -265,9 +301,23 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
       scrollOffset: offset,
       maxScrollExtent: maxScrollExtent,
     );
-    if (next != _progress && mounted) {
+    bool nextBottomBarVisible = _bottomBarVisible;
+    if (_scrollController.hasClients) {
+      final double delta = offset - _lastScrollOffset;
+      if (offset <= 24 || (maxScrollExtent - offset) <= 36) {
+        nextBottomBarVisible = true;
+      } else if (delta > 12) {
+        nextBottomBarVisible = false;
+      } else if (delta < -12) {
+        nextBottomBarVisible = true;
+      }
+      _lastScrollOffset = offset;
+    }
+    if ((next != _progress || nextBottomBarVisible != _bottomBarVisible) &&
+        mounted) {
       setState(() {
         _progress = next;
+        _bottomBarVisible = nextBottomBarVisible;
       });
     }
   }
@@ -279,6 +329,8 @@ class _DesktopArticleReader extends StatefulWidget {
     required this.article,
     required this.animateEntrance,
     required this.onBack,
+    required this.focusMode,
+    required this.onToggleFocusMode,
     required this.showReadLaterDone,
     required this.onOpenOriginal,
   });
@@ -287,6 +339,8 @@ class _DesktopArticleReader extends StatefulWidget {
   final Article? article;
   final bool animateEntrance;
   final VoidCallback? onBack;
+  final bool focusMode;
+  final VoidCallback? onToggleFocusMode;
   final bool showReadLaterDone;
   final Future<void> Function(String rawUrl) onOpenOriginal;
 
@@ -298,6 +352,7 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
   static const double _toolbarHeight = 76;
 
   final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<String?> _hoveredLinkUrl = ValueNotifier<String?>(null);
   ReaderProgressEstimate _progress = const ReaderProgressEstimate(
     currentCharacters: 0,
     totalCharacters: 0,
@@ -322,6 +377,7 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.article?.id != widget.article?.id) {
       _progress = _initialProgressFor(widget.article);
+      _hoveredLinkUrl.value = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
           return;
@@ -338,6 +394,7 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
   void dispose() {
     _scrollController.removeListener(_syncProgress);
     _scrollController.dispose();
+    _hoveredLinkUrl.dispose();
     super.dispose();
   }
 
@@ -438,10 +495,20 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
                                 widget.controller.settings.readerLineHeight,
                             strings: strings,
                             onOpenUrl: widget.onOpenOriginal,
+                            onHoverUrl: (String? url) {
+                              if (_hoveredLinkUrl.value != url) {
+                                _hoveredLinkUrl.value = url;
+                              }
+                            },
                             onCompleteReadLater: widget.showReadLaterDone
                                 ? () => widget.controller
                                     .completeReadLaterArticle(article)
                                 : null,
+                          ),
+                          _ArticleAdjacentPager(
+                            controller: widget.controller,
+                            article: article,
+                            compact: false,
                           ),
                         ],
                       ),
@@ -464,11 +531,28 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
             blurEnabled: widget.controller.settings.blurEffectsEnabled,
             baseColor: toolbarBaseColor,
             onBack: widget.onBack,
+            focusMode: widget.focusMode,
+            onToggleFocusMode: widget.onToggleFocusMode,
             onReadToggle: () => widget.controller.toggleReadState(article),
             onStarToggle: () => widget.controller.toggleStarred(article),
             onReadLaterToggle: () =>
                 widget.controller.toggleSavedForLater(article),
+            onTypographyPressed: () => _showReaderTypographySheet(
+              context,
+              widget.controller,
+              compact: false,
+            ),
             onOpenOriginal: () => widget.onOpenOriginal(article.url),
+          ),
+        ),
+        Positioned(
+          left: 16,
+          bottom: 14,
+          child: ValueListenableBuilder<String?>(
+            valueListenable: _hoveredLinkUrl,
+            builder: (BuildContext context, String? url, Widget? _) {
+              return _LinkHoverPreviewPill(url: url);
+            },
           ),
         ),
       ],
@@ -526,8 +610,11 @@ class _DesktopReaderToolbar extends StatelessWidget {
     required this.onReadToggle,
     required this.onStarToggle,
     required this.onReadLaterToggle,
+    required this.onTypographyPressed,
     required this.onOpenOriginal,
     this.onBack,
+    this.focusMode = false,
+    this.onToggleFocusMode,
   });
 
   final Article article;
@@ -536,9 +623,12 @@ class _DesktopReaderToolbar extends StatelessWidget {
   final bool blurEnabled;
   final Color baseColor;
   final VoidCallback? onBack;
+  final bool focusMode;
+  final VoidCallback? onToggleFocusMode;
   final VoidCallback onReadToggle;
   final VoidCallback onStarToggle;
   final VoidCallback onReadLaterToggle;
+  final VoidCallback onTypographyPressed;
   final VoidCallback onOpenOriginal;
 
   @override
@@ -613,6 +703,20 @@ class _DesktopReaderToolbar extends StatelessWidget {
                   active: article.savedForLater,
                   onPressed: onReadLaterToggle,
                 ),
+                _ReaderToolbarIconButton(
+                  icon: Icons.text_fields_rounded,
+                  tooltip: strings.readerTypographyTooltip,
+                  onPressed: onTypographyPressed,
+                ),
+                if (onToggleFocusMode != null)
+                  _ReaderToolbarIconButton(
+                    icon: focusMode
+                        ? Icons.close_fullscreen_rounded
+                        : Icons.open_in_full_rounded,
+                    tooltip: strings.readerFocusModeTooltip(focusMode),
+                    active: focusMode,
+                    onPressed: onToggleFocusMode!,
+                  ),
                 if (!tight)
                   _ReaderToolbarIconButton(
                     icon: Icons.open_in_new_rounded,
@@ -653,6 +757,7 @@ class _MobileReaderBottomBar extends StatelessWidget {
     required this.onReadToggle,
     required this.onStarToggle,
     required this.onReadLaterToggle,
+    required this.onTypographyPressed,
     required this.onOpenOriginal,
   });
 
@@ -664,6 +769,7 @@ class _MobileReaderBottomBar extends StatelessWidget {
   final VoidCallback onReadToggle;
   final VoidCallback onStarToggle;
   final VoidCallback onReadLaterToggle;
+  final VoidCallback onTypographyPressed;
   final VoidCallback onOpenOriginal;
 
   @override
@@ -719,12 +825,21 @@ class _MobileReaderBottomBar extends StatelessWidget {
                 ),
                 if (!tight)
                   _ReaderToolbarIconButton(
+                    icon: Icons.text_fields_rounded,
+                    tooltip: strings.readerTypographyTooltip,
+                    onPressed: onTypographyPressed,
+                  ),
+                if (!tight)
+                  _ReaderToolbarIconButton(
                     icon: Icons.open_in_new_rounded,
                     tooltip: strings.openOriginal,
                     onPressed: onOpenOriginal,
                   )
                 else
-                  _MobileReaderMoreButton(onOpenOriginal: onOpenOriginal),
+                  _MobileReaderMoreButton(
+                    onTypographyPressed: onTypographyPressed,
+                    onOpenOriginal: onOpenOriginal,
+                  ),
               ],
             );
           },
@@ -747,9 +862,11 @@ class _MobileReaderBottomBar extends StatelessWidget {
 
 class _MobileReaderMoreButton extends StatelessWidget {
   const _MobileReaderMoreButton({
+    required this.onTypographyPressed,
     required this.onOpenOriginal,
   });
 
+  final VoidCallback onTypographyPressed;
   final VoidCallback onOpenOriginal;
 
   @override
@@ -768,11 +885,17 @@ class _MobileReaderMoreButton extends StatelessWidget {
           color: palette.secondaryText,
         ),
         onSelected: (String value) {
-          if (value == 'open_original') {
+          if (value == 'typography') {
+            onTypographyPressed();
+          } else if (value == 'open_original') {
             onOpenOriginal();
           }
         },
         itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+          PopupMenuItem<String>(
+            value: 'typography',
+            child: Text(context.strings.readerTypographyTooltip),
+          ),
           PopupMenuItem<String>(
             value: 'open_original',
             child: Text(context.strings.openOriginal),
@@ -814,13 +937,20 @@ class _ReaderProgressBar extends StatelessWidget {
         const SizedBox(height: 8),
         ClipRRect(
           borderRadius: BorderRadius.circular(999),
-          child: LinearProgressIndicator(
-            value: value,
-            minHeight: 3,
-            backgroundColor: palette.divider,
-            valueColor: AlwaysStoppedAnimation<Color>(
-              theme.colorScheme.primary,
-            ),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: value),
+            duration: kFluidMotionFastDuration,
+            curve: kFluidMotionCurve,
+            builder: (BuildContext context, double animatedValue, Widget? _) {
+              return LinearProgressIndicator(
+                value: animatedValue,
+                minHeight: 3,
+                backgroundColor: palette.divider,
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  theme.colorScheme.primary,
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -846,14 +976,45 @@ class _ReaderToolbarIconButton extends StatelessWidget {
     final ReaderPalette palette = AppTheme.paletteOf(context);
     final ThemeData theme = Theme.of(context);
 
-    return IconButton(
-      visualDensity: VisualDensity.compact,
-      splashRadius: 18,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-      tooltip: tooltip,
-      color: active ? theme.colorScheme.primary : palette.secondaryText,
-      icon: Icon(icon, size: 19),
-      onPressed: onPressed,
+    return AnimatedContainer(
+      duration: kFluidMotionFastDuration,
+      curve: kFluidMotionCurve,
+      decoration: BoxDecoration(
+        color: active
+            ? palette.primarySoft.withValues(alpha: 0.72)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: IconButton(
+        visualDensity: VisualDensity.compact,
+        splashRadius: 18,
+        constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+        tooltip: tooltip,
+        color: active ? theme.colorScheme.primary : palette.secondaryText,
+        icon: AnimatedSwitcher(
+          duration: kFluidMotionFastDuration,
+          switchInCurve: kFluidMotionCurve,
+          switchOutCurve: Curves.easeIn,
+          transitionBuilder: (Widget child, Animation<double> animation) {
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.78, end: 1.0).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: Icon(
+            icon,
+            key: ValueKey<String>('${icon.codePoint}-$active'),
+            size: 19,
+          ),
+        ),
+        onPressed: () {
+          HapticFeedback.selectionClick();
+          onPressed();
+        },
+      ),
     );
   }
 }
@@ -1046,6 +1207,7 @@ class _ReaderContent extends StatelessWidget {
     required this.lineHeight,
     required this.strings,
     required this.onOpenUrl,
+    this.onHoverUrl,
     this.onCompleteReadLater,
   });
 
@@ -1056,6 +1218,7 @@ class _ReaderContent extends StatelessWidget {
   final ReaderLineHeight lineHeight;
   final AppStrings strings;
   final Future<void> Function(String url) onOpenUrl;
+  final ValueChanged<String?>? onHoverUrl;
   final Future<void> Function()? onCompleteReadLater;
 
   @override
@@ -1093,7 +1256,8 @@ class _ReaderContent extends StatelessWidget {
         ? HtmlWidget(
             readerHtml,
             textStyle: readerStyle,
-            factoryBuilder: () => _ReaderHtmlWidgetFactory(),
+            factoryBuilder: () =>
+                _ReaderHtmlWidgetFactory(onHoverUrl: onHoverUrl),
             onTapUrl: (String url) async {
               await onOpenUrl(url);
               return true;
@@ -1223,7 +1387,7 @@ int _readableCharacterCount(String text) {
   return text.replaceAll(RegExp(r'\s+'), '').runes.length;
 }
 
-class _CodeBlock extends StatelessWidget {
+class _CodeBlock extends StatefulWidget {
   const _CodeBlock({
     required this.code,
     required this.fontSize,
@@ -1235,32 +1399,149 @@ class _CodeBlock extends StatelessWidget {
   final bool compact;
 
   @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
+  State<_CodeBlock> createState() => _CodeBlockState();
+}
 
-    return Container(
-      width: double.infinity,
-      margin: EdgeInsets.symmetric(vertical: compact ? 12 : 18),
-      decoration: BoxDecoration(
-        color: palette.panelMutedBackground,
-        borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-        border: Border.all(color: palette.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDimens.spaceLg,
-          vertical: AppDimens.spaceMd,
+class _CodeBlockState extends State<_CodeBlock> {
+  bool _hovered = false;
+  bool _copied = false;
+  Timer? _resetTimer;
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copyCode() async {
+    await Clipboard.setData(ClipboardData(text: widget.code));
+    HapticFeedback.selectionClick();
+    _resetTimer?.cancel();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _copied = true;
+    });
+    _resetTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) {
+        setState(() {
+          _copied = false;
+        });
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final AppStrings strings = context.strings;
+    final bool showAction = widget.compact || _hovered || _copied;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Container(
+        width: double.infinity,
+        margin: EdgeInsets.symmetric(vertical: widget.compact ? 12 : 18),
+        decoration: BoxDecoration(
+          color: palette.panelMutedBackground,
+          borderRadius: BorderRadius.circular(AppDimens.radiusMd),
+          border: Border.all(color: palette.border),
         ),
-        child: SelectableText(
-          code,
-          style: TextStyle(
-            fontFamily: 'monospace',
-            fontSize: fontSize,
-            height: 1.5,
-            color: palette.secondaryText,
-          ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          children: <Widget>[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(
+                AppDimens.spaceLg,
+                AppDimens.spaceMd,
+                48,
+                AppDimens.spaceMd,
+              ),
+              child: SelectableText(
+                widget.code,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: widget.fontSize,
+                  height: 1.5,
+                  color: palette.secondaryText,
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: AnimatedOpacity(
+                opacity: showAction ? 1 : 0.45,
+                duration: kFluidMotionFastDuration,
+                curve: kFluidMotionCurve,
+                child: Tooltip(
+                  message: _copied
+                      ? strings.copiedCodeLabel
+                      : strings.copyCodeTooltip,
+                  child: Material(
+                    color: palette.panelBackground.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(8),
+                    child: InkWell(
+                      onTap: _copyCode,
+                      borderRadius: BorderRadius.circular(8),
+                      child: AnimatedContainer(
+                        duration: kFluidMotionFastDuration,
+                        curve: kFluidMotionCurve,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: _copied ? 8 : 6,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _copied
+                                ? theme.colorScheme.primary
+                                    .withValues(alpha: 0.35)
+                                : palette.border,
+                          ),
+                        ),
+                        child: AnimatedSwitcher(
+                          duration: kFluidMotionFastDuration,
+                          switchInCurve: kFluidMotionCurve,
+                          child: _copied
+                              ? Row(
+                                  key: const ValueKey<String>('copied'),
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.check_rounded,
+                                      size: 14,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      strings.copiedCodeLabel,
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: theme.colorScheme.primary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Icon(
+                                  Icons.content_copy_rounded,
+                                  key: const ValueKey<String>('copy'),
+                                  size: 14,
+                                  color: palette.secondaryText,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1335,6 +1616,78 @@ class _ReadLaterDoneButton extends StatelessWidget {
 }
 
 class _ReaderHtmlWidgetFactory extends WidgetFactory {
+  _ReaderHtmlWidgetFactory({
+    this.onHoverUrl,
+  });
+
+  final ValueChanged<String?>? onHoverUrl;
+  final Expando<String> _recognizerUrls = Expando<String>();
+
+  @override
+  GestureRecognizer? buildGestureRecognizer(
+    BuildTree tree, {
+    GestureTapCallback? onTap,
+  }) {
+    final GestureRecognizer? recognizer =
+        super.buildGestureRecognizer(tree, onTap: onTap);
+    if (recognizer != null && onHoverUrl != null) {
+      final String? rawHref = tree.element.attributes['href']?.trim();
+      final String? resolved =
+          rawHref != null && rawHref.isNotEmpty ? (urlFull(rawHref) ?? rawHref) : null;
+      if (resolved != null && resolved.isNotEmpty) {
+        _recognizerUrls[recognizer] = resolved;
+      }
+    }
+    return recognizer;
+  }
+
+  @override
+  InlineSpan? buildTextSpan({
+    List<InlineSpan>? children,
+    GestureRecognizer? recognizer,
+    TextStyle? style,
+    String? text,
+  }) {
+    final String? url =
+        recognizer != null ? _recognizerUrls[recognizer] : null;
+    if (url == null || onHoverUrl == null) {
+      return super.buildTextSpan(
+        children: children,
+        recognizer: recognizer,
+        style: style,
+        text: text,
+      );
+    }
+    return TextSpan(
+      children: children,
+      recognizer: recognizer,
+      style: style,
+      text: text,
+      mouseCursor: SystemMouseCursors.click,
+      onEnter: (_) => onHoverUrl!(url),
+      onExit: (_) => onHoverUrl!(null),
+    );
+  }
+
+  @override
+  Widget? buildGestureDetector(
+    BuildTree tree,
+    Widget child,
+    GestureRecognizer recognizer,
+  ) {
+    final Widget? built = super.buildGestureDetector(tree, child, recognizer);
+    final String? url = _recognizerUrls[recognizer];
+    if (built == null || url == null || onHoverUrl == null) {
+      return built;
+    }
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => onHoverUrl!(url),
+      onExit: (_) => onHoverUrl!(null),
+      child: built,
+    );
+  }
+
   @override
   Widget? buildImage(BuildTree tree, ImageMetadata data) {
     final ImageSource? src =
@@ -1393,41 +1746,318 @@ class _ReaderHtmlWidgetFactory extends WidgetFactory {
           width: decodeWidth,
           policy: ResizeImagePolicy.fit,
         );
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: SizedBox(
-            width: maxWidth,
-            child: Image(
-              width: maxWidth,
-              errorBuilder:
-                  (BuildContext context, Object error, StackTrace? _) =>
-                      onErrorBuilder(context, tree, error, src) ?? widget0,
-              loadingBuilder: (
-                BuildContext context,
-                Widget child,
-                ImageChunkEvent? loadingProgress,
-              ) {
-                if (loadingProgress == null) {
-                  return child;
-                }
+        return MouseRegion(
+          cursor: SystemMouseCursors.zoomIn,
+          child: GestureDetector(
+            onTap: () => _showArticleImageLightbox(
+              context,
+              resolvedProvider,
+              semanticLabel,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: SizedBox(
+                width: maxWidth,
+                child: Image(
+                  width: maxWidth,
+                  errorBuilder:
+                      (BuildContext context, Object error, StackTrace? _) =>
+                          onErrorBuilder(context, tree, error, src) ?? widget0,
+                  loadingBuilder: (
+                    BuildContext context,
+                    Widget child,
+                    ImageChunkEvent? loadingProgress,
+                  ) {
+                    if (loadingProgress == null) {
+                      return child;
+                    }
 
-                final int? totalBytes = loadingProgress.expectedTotalBytes;
-                final int loadedBytes = loadingProgress.cumulativeBytesLoaded;
-                final double? progress = totalBytes != null && totalBytes > 0
-                    ? loadedBytes / totalBytes
-                    : null;
-                return onLoadingBuilder(context, tree, progress, src) ?? child;
-              },
-              excludeFromSemantics: semanticLabel == null,
-              fit: BoxFit.fitWidth,
-              alignment: Alignment.center,
-              filterQuality: FilterQuality.medium,
-              image: displayProvider,
-              semanticLabel: semanticLabel,
+                    final int? totalBytes = loadingProgress.expectedTotalBytes;
+                    final int loadedBytes =
+                        loadingProgress.cumulativeBytesLoaded;
+                    final double? progress =
+                        totalBytes != null && totalBytes > 0
+                            ? loadedBytes / totalBytes
+                            : null;
+                    return onLoadingBuilder(context, tree, progress, src) ??
+                        child;
+                  },
+                  excludeFromSemantics: semanticLabel == null,
+                  fit: BoxFit.fitWidth,
+                  alignment: Alignment.center,
+                  filterQuality: FilterQuality.medium,
+                  image: displayProvider,
+                  semanticLabel: semanticLabel,
+                ),
+              ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+Future<void> _showReaderTypographySheet(
+  BuildContext context,
+  ReaderController controller, {
+  required bool compact,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (BuildContext sheetContext) {
+      return AnimatedBuilder(
+        animation: controller,
+        builder: (BuildContext context, Widget? _) {
+          final ThemeData theme = Theme.of(context);
+          final ReaderPalette palette = AppTheme.paletteOf(context);
+          final AppStrings strings = context.strings;
+          final ReaderSettings settings = controller.settings;
+
+          return SafeArea(
+            top: false,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+                  decoration: BoxDecoration(
+                    color: palette.panelBackground,
+                    borderRadius: BorderRadius.circular(AppDimens.radiusLg),
+                    border: Border.all(color: palette.border),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: palette.divider,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        strings.readerTypographyTooltip,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _TypographyOptionRow<ReaderFontSize>(
+                        label: strings.readerFontSizeTitle,
+                        values: ReaderFontSize.values,
+                        selected: settings.readerFontSize,
+                        labelBuilder: strings.readerFontSizeLabel,
+                        onSelected: controller.setReaderFontSize,
+                      ),
+                      const SizedBox(height: 12),
+                      _TypographyOptionRow<ReaderLineHeight>(
+                        label: strings.readerLineHeightTitle,
+                        values: ReaderLineHeight.values,
+                        selected: settings.readerLineHeight,
+                        labelBuilder: strings.readerLineHeightLabel,
+                        onSelected: controller.setReaderLineHeight,
+                      ),
+                      if (!compact) ...<Widget>[
+                        const SizedBox(height: 12),
+                        _TypographyOptionRow<ReaderContentWidth>(
+                          label: strings.readerContentWidthTitle,
+                          values: ReaderContentWidth.values,
+                          selected: settings.readerContentWidth,
+                          labelBuilder: strings.readerContentWidthLabel,
+                          onSelected: controller.setReaderContentWidth,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+class _TypographyOptionRow<T> extends StatelessWidget {
+  const _TypographyOptionRow({
+    required this.label,
+    required this.values,
+    required this.selected,
+    required this.labelBuilder,
+    required this.onSelected,
+  });
+
+  final String label;
+  final List<T> values;
+  final T selected;
+  final String Function(T value) labelBuilder;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: palette.secondaryText,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: values.map((T value) {
+            final bool active = value == selected;
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onSelected(value);
+              },
+              child: AnimatedContainer(
+                duration: kFluidMotionFastDuration,
+                curve: kFluidMotionCurve,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: active ? palette.primarySoft : palette.shellBackground,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: active
+                        ? theme.colorScheme.primary.withValues(alpha: 0.45)
+                        : palette.border,
+                  ),
+                ),
+                child: Text(
+                  labelBuilder(value),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: active
+                        ? theme.colorScheme.primary
+                        : palette.secondaryText,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            );
+          }).toList(growable: false),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> _showArticleImageLightbox(
+  BuildContext context,
+  ImageProvider<Object> imageProvider,
+  String? semanticLabel,
+) {
+  return Navigator.of(context, rootNavigator: true).push<void>(
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierDismissible: true,
+      barrierColor: Colors.black.withValues(alpha: 0.88),
+      transitionDuration: kFluidMotionFastDuration,
+      reverseTransitionDuration: kFluidMotionFastDuration,
+      pageBuilder: (
+        BuildContext routeContext,
+        Animation<double> animation,
+        Animation<double> secondaryAnimation,
+      ) {
+        return _ArticleImageLightbox(
+          imageProvider: imageProvider,
+          semanticLabel: semanticLabel,
+        );
+      },
+      transitionsBuilder: (
+        BuildContext routeContext,
+        Animation<double> animation,
+        Animation<double> secondaryAnimation,
+        Widget child,
+      ) {
+        final Animation<double> curved = CurvedAnimation(
+          parent: animation,
+          curve: kFluidMotionCurve,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class _ArticleImageLightbox extends StatelessWidget {
+  const _ArticleImageLightbox({
+    required this.imageProvider,
+    required this.semanticLabel,
+  });
+
+  final ImageProvider<Object> imageProvider;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppStrings strings = context.strings;
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pop(),
+              child: Center(
+                child: InteractiveViewer(
+                  minScale: 0.8,
+                  maxScale: 4.0,
+                  child: Image(
+                    image: imageProvider,
+                    fit: BoxFit.contain,
+                    semanticLabel: semanticLabel,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: MediaQuery.viewPaddingOf(context).top + 12,
+            right: 16,
+            child: Material(
+              color: Colors.black.withValues(alpha: 0.54),
+              shape: const CircleBorder(),
+              child: IconButton(
+                tooltip: strings.imageViewerCloseTooltip,
+                color: Colors.white,
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1467,6 +2097,240 @@ class _EmptyReader extends StatelessWidget {
               style: theme.textTheme.titleMedium,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+class _ArticleAdjacentPager extends StatelessWidget {
+  const _ArticleAdjacentPager({
+    required this.controller,
+    required this.article,
+    required this.compact,
+  });
+
+  final ReaderController controller;
+  final Article article;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Article> articles = controller.visibleArticles;
+    final int index =
+        articles.indexWhere((Article item) => item.id == article.id);
+    if (index < 0) {
+      return const SizedBox.shrink();
+    }
+    final Article? previous = index > 0 ? articles[index - 1] : null;
+    final Article? next =
+        index + 1 < articles.length ? articles[index + 1] : null;
+    if (previous == null && next == null) {
+      return const SizedBox.shrink();
+    }
+
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final AppStrings strings = context.strings;
+
+    return Padding(
+      padding: EdgeInsets.only(top: compact ? 28 : 36),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Divider(height: 1, color: palette.divider),
+          const SizedBox(height: 18),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: previous != null
+                    ? _AdjacentArticleCard(
+                        directionLabel: strings.previousArticle,
+                        title: previous.title,
+                        alignEnd: false,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          controller.selectArticle(
+                            previous,
+                            openInReaderRoute: compact,
+                          );
+                        },
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: next != null
+                    ? _AdjacentArticleCard(
+                        directionLabel: strings.nextArticle,
+                        title: next.title,
+                        alignEnd: true,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          controller.selectArticle(
+                            next,
+                            openInReaderRoute: compact,
+                          );
+                        },
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AdjacentArticleCard extends StatefulWidget {
+  const _AdjacentArticleCard({
+    required this.directionLabel,
+    required this.title,
+    required this.alignEnd,
+    required this.onTap,
+  });
+
+  final String directionLabel;
+  final String title;
+  final bool alignEnd;
+  final VoidCallback onTap;
+
+  @override
+  State<_AdjacentArticleCard> createState() => _AdjacentArticleCardState();
+}
+
+class _AdjacentArticleCardState extends State<_AdjacentArticleCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(AppDimens.radiusMd),
+          child: AnimatedContainer(
+            duration: kFluidMotionFastDuration,
+            curve: kFluidMotionCurve,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? palette.hover
+                  : palette.panelMutedBackground.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(AppDimens.radiusMd),
+              border: Border.all(
+                color: _hovered
+                    ? theme.colorScheme.primary.withValues(alpha: 0.25)
+                    : palette.border.withValues(alpha: 0.8),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: widget.alignEnd
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (!widget.alignEnd) ...<Widget>[
+                      Icon(
+                        Icons.arrow_back_rounded,
+                        size: 13,
+                        color: palette.tertiaryText,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Text(
+                      widget.directionLabel,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: palette.tertiaryText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (widget.alignEnd) ...<Widget>[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 13,
+                        color: palette.tertiaryText,
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: widget.alignEnd ? TextAlign.right : TextAlign.left,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: palette.secondaryText,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LinkHoverPreviewPill extends StatelessWidget {
+  const _LinkHoverPreviewPill({
+    required this.url,
+  });
+
+  final String? url;
+
+  @override
+  Widget build(BuildContext context) {
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final ThemeData theme = Theme.of(context);
+    final bool visible = url != null && url!.isNotEmpty;
+
+    return IgnorePointer(
+      child: AnimatedSlide(
+        offset: visible ? Offset.zero : const Offset(0, 0.35),
+        duration: kFluidMotionFastDuration,
+        curve: kFluidMotionCurve,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: kFluidMotionFastDuration,
+          curve: kFluidMotionCurve,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: palette.panelBackground.withValues(alpha: 0.96),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: palette.border),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: palette.shadow.withValues(alpha: 0.10),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Text(
+                url ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontFamily: 'monospace',
+                  color: palette.secondaryText,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
