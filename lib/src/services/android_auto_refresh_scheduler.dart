@@ -35,13 +35,13 @@ void resonanceAutoRefreshCallbackDispatcher() {
           result: result,
         );
       } catch (error, stackTrace) {
-        debugPrint('Auto-refresh worker failed: $error\\n$stackTrace');
+        debugPrint('Auto-refresh worker failed: $error\n$stackTrace');
       }
 
       try {
         await AndroidAutoRefreshScheduler.syncFromPersistedState(engine: engine);
       } catch (error, stackTrace) {
-        debugPrint('Auto-refresh worker reschedule failed: $error\\n$stackTrace');
+        debugPrint('Auto-refresh worker reschedule failed: $error\n$stackTrace');
       }
 
       return true;
@@ -49,7 +49,7 @@ void resonanceAutoRefreshCallbackDispatcher() {
       try {
         await engine.close();
       } catch (error, stackTrace) {
-        debugPrint('Auto-refresh worker database close failed: $error\\n$stackTrace');
+        debugPrint('Auto-refresh worker database close failed: $error\n$stackTrace');
       }
     }
   });

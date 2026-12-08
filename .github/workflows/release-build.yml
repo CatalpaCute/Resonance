@@ -67,6 +67,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Generate Drift code
+        run: dart run build_runner build --delete-conflicting-outputs
+
       - name: Run tests
         run: flutter test
 
@@ -164,6 +167,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Generate Drift code
+        run: dart run build_runner build --delete-conflicting-outputs
+
       - name: Read app version
         id: app_version
         shell: bash
@@ -226,6 +232,9 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Generate Drift code
+        run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Read app version
         id: app_version

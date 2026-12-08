@@ -385,10 +385,9 @@ class AutoRefreshEngine {
     }
 
     // 6. Save all final state to disk once
-    await _store.saveAll(
+    await _store.replaceLibrary(
       feeds: feeds,
       articles: articles,
-      settings: state.settings,
     );
 
     return AutoRefreshRunResult(

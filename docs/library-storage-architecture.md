@@ -1,6 +1,8 @@
 # Library storage architecture
 
-Status: active architecture refactor. Production storage code is not migrated yet.
+Status: active architecture refactor. Phase 1 SQLite/Drift library storage and
+legacy JSON migration are implemented; row-level refresh merge and profile/avatar
+restore journaling remain follow-up work.
 The implementation is gated by the compatibility and data-preservation checks
 below.
 

@@ -117,8 +117,8 @@ class LibraryDatabase extends _$LibraryDatabase {
           databasePath: () async => databasePath,
           tempDirectoryPath: () async => Directory.systemTemp.path,
           setup: (database) {
-            database.execute('PRAGMA journal_mode = WAL');
             database.execute('PRAGMA busy_timeout = 5000');
+            database.execute('PRAGMA journal_mode = WAL');
           },
         ),
       ),
@@ -187,6 +187,24 @@ class LibraryDatabase extends _$LibraryDatabase {
     return ReaderSettings.fromJson(decoded);
   }
 
+  Future<
+      ({
+        List<FeedSource> feeds,
+        List<Article> articles,
+        ReaderSettings settings,
+      })> loadSnapshot() {
+    return transaction(() async {
+      final List<FeedSource> feeds = await loadFeeds();
+      final List<Article> articles = await loadArticles();
+      final ReaderSettings settings = await loadSettings();
+      return (
+        feeds: feeds,
+        articles: articles,
+        settings: settings,
+      );
+    });
+  }
+
   Future<void> importLegacySnapshot({
     required List<FeedSource> feeds,
     required List<Article> articles,
@@ -226,6 +244,27 @@ class LibraryDatabase extends _$LibraryDatabase {
     await transaction(() => _writeSettings(settings));
   }
 
+  Future<void> saveChanges({
+    List<FeedSource>? feeds,
+    List<Article>? articles,
+    ReaderSettings? settings,
+  }) async {
+    if (feeds == null && articles == null && settings == null) {
+      return;
+    }
+    await transaction(() async {
+      if (feeds != null) {
+        await _replaceFeeds(feeds);
+      }
+      if (articles != null) {
+        await _replaceArticles(articles);
+      }
+      if (settings != null) {
+        await _writeSettings(settings);
+      }
+    });
+  }
+
   Future<void> saveAll({
     required List<FeedSource> feeds,
     required List<Article> articles,
@@ -241,10 +280,20 @@ class LibraryDatabase extends _$LibraryDatabase {
   Future<void> replaceLibrary({
     required List<FeedSource> feeds,
     required List<Article> articles,
+    bool markLegacyImportCompleted = false,
   }) async {
     await transaction(() async {
       await _replaceFeeds(feeds);
       await _replaceArticles(articles);
+      if (markLegacyImportCompleted) {
+        await into(storageMetadata).insert(
+          StorageMetadataCompanion.insert(
+            key: _legacyImportKey,
+            value: 'replaced:${DateTime.now().toUtc().toIso8601String()}',
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
     });
   }
 

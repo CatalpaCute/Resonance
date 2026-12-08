@@ -46,10 +46,11 @@ class JsonStore {
 
   Future<PersistedReaderState> load() async {
     final LibraryDatabase database = await _database();
+    final snapshot = await database.loadSnapshot();
     return PersistedReaderState(
-      feeds: await database.loadFeeds(),
-      articles: await database.loadArticles(),
-      settings: await database.loadSettings(),
+      feeds: snapshot.feeds,
+      articles: snapshot.articles,
+      settings: snapshot.settings,
     );
   }
 
@@ -63,6 +64,18 @@ class JsonStore {
 
   Future<void> saveSettings(ReaderSettings settings) async {
     await (await _database()).saveSettings(settings);
+  }
+
+  Future<void> saveChanges({
+    List<FeedSource>? feeds,
+    List<Article>? articles,
+    ReaderSettings? settings,
+  }) async {
+    await (await _database()).saveChanges(
+      feeds: feeds,
+      articles: articles,
+      settings: settings,
+    );
   }
 
   /// Commits all structured library state in one SQLite transaction.
@@ -84,10 +97,36 @@ class JsonStore {
     required List<FeedSource> feeds,
     required List<Article> articles,
   }) async {
-    await (await _database()).replaceLibrary(
-      feeds: feeds,
-      articles: articles,
+    try {
+      await (await _database()).replaceLibrary(
+        feeds: feeds,
+        articles: articles,
+      );
+      return;
+    } on FormatException {
+      if (_isClosed) {
+        rethrow;
+      }
+    }
+
+    final LibraryDatabase database = await _openDatabase(
+      importLegacyIfNeeded: false,
     );
+    try {
+      await database.replaceLibrary(
+        feeds: feeds,
+        articles: articles,
+        markLegacyImportCompleted: true,
+      );
+      if (_isClosed) {
+        await database.close();
+        throw StateError('JsonStore has already been closed.');
+      }
+      _libraryDatabaseFuture = Future<LibraryDatabase>.value(database);
+    } on Object {
+      await database.close();
+      rethrow;
+    }
   }
 
   Future<void> close() {
@@ -148,7 +187,9 @@ class JsonStore {
     }
   }
 
-  Future<LibraryDatabase> _openDatabase() async {
+  Future<LibraryDatabase> _openDatabase({
+    bool importLegacyIfNeeded = true,
+  }) async {
     final Directory root = await _ensureRoot();
     final LibraryDatabase database = LibraryDatabase.openAt(
       _path(root, _libraryDatabaseFileName),
@@ -157,7 +198,9 @@ class JsonStore {
     try {
       // The first query runs Drift's schema migration before legacy import.
       await database.customSelect('SELECT 1').get();
-      await _importLegacyJsonIfNeeded(root, database);
+      if (importLegacyIfNeeded) {
+        await _importLegacyJsonIfNeeded(root, database);
+      }
       return database;
     } on Object {
       await database.close();

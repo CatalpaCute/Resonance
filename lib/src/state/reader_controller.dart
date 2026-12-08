@@ -285,6 +285,11 @@ class ReaderController extends ChangeNotifier {
       _activeSourceId = null;
     } catch (error) {
       _errorMessage = _strings.initializationFailed(error);
+      try {
+        await _loadUserState();
+      } on Object {
+        // Keep the original initialization error if user state also fails to load.
+      }
     } finally {
       _isReady = true;
       notifyListeners();
@@ -957,7 +962,13 @@ class ReaderController extends ChangeNotifier {
 
       _setFeeds(downloadedFeeds);
       _setArticles(downloadedArticles);
-      await _persistAll();
+      await _store.replaceLibrary(
+        feeds: _feeds,
+        articles: _articles,
+      );
+      _feedsDirty = false;
+      _articlesDirty = false;
+      notifyListeners();
       _currentUser = await _persistUserProfile(refreshedProfile.copyWith(
         displayName: identityResult?.userName == null
             ? refreshedProfile.displayName
@@ -1598,10 +1609,10 @@ class ReaderController extends ChangeNotifier {
 
   Future<void> _persistAll() async {
     if (_feedsDirty || _articlesDirty || _settingsDirty) {
-      await _store.saveAll(
-        feeds: _feeds,
-        articles: _articles,
-        settings: _settings,
+      await _store.saveChanges(
+        feeds: _feedsDirty ? _feeds : null,
+        articles: _articlesDirty ? _articles : null,
+        settings: _settingsDirty ? _settings : null,
       );
       _feedsDirty = false;
       _articlesDirty = false;
