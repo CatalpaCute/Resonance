@@ -42,6 +42,18 @@ android {
         targetSdk = maxOf(flutter.targetSdkVersion, 33)
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        resourceConfigurations += listOf("en", "zh", "zh-rCN", "zh-rTW")
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/*.kotlin_module",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "DebugProbesKt.bin"
+            )
+        }
     }
 
     signingConfigs {
@@ -93,9 +105,4 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
-    // Flutter's Android embedding still references Play Core split-install
-    // classes during release shrinking, even when the app does not actively
-    // use deferred components. Keep the dependency present so R8 can resolve
-    // those symbols in CI and release builds.
-    implementation("com.google.android.play:core:1.10.3")
 }

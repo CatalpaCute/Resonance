@@ -95,7 +95,7 @@ jobs:
           fi
 
       - name: Build Android APKs
-        run: flutter build apk --release --split-per-abi --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
+        run: flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols/android --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
 
       - name: Package Android artifacts
         shell: bash
@@ -109,7 +109,7 @@ jobs:
           armv7_artifact="${artifact_base}-armeabi-v7a.apk"
           x64_artifact="${artifact_base}-x86_64.apk"
 
-          flutter build apk --release --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
+          flutter build apk --release --obfuscate --split-debug-info=build/symbols/android-universal --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
 
           cp build/app/outputs/flutter-apk/app-release.apk "$universal_artifact"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$arm64_artifact"
@@ -117,11 +117,23 @@ jobs:
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$x64_artifact"
 
           {
+            echo "### Android APK sizes"
+            ls -lh "$universal_artifact" "$arm64_artifact" "$armv7_artifact" "$x64_artifact"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          {
             echo "ANDROID_ARTIFACT_UNIVERSAL=$universal_artifact"
             echo "ANDROID_ARTIFACT_ARM64=$arm64_artifact"
             echo "ANDROID_ARTIFACT_ARMV7=$armv7_artifact"
             echo "ANDROID_ARTIFACT_X64=$x64_artifact"
           } >> "$GITHUB_ENV"
+
+      - name: Upload Android debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonance-android-symbols-${{ github.event.release.tag_name }}
+          path: build/symbols
+          retention-days: 30
 
       - name: Upload Android universal artifact to release
         uses: softprops/action-gh-release@v2
@@ -192,7 +204,7 @@ jobs:
           fi
 
       - name: Build Linux
-        run: flutter build linux --release --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
+        run: flutter build linux --release --obfuscate --split-debug-info=build/symbols/linux --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
 
       - name: Package Linux output
         shell: bash
@@ -206,8 +218,19 @@ jobs:
           cp -R build/linux/x64/release/bundle/. "$package_dir/"
 
           cd "$RUNNER_TEMP"
-          zip -r "$package_path" "$artifact_base"
+          zip -9 -r "$package_path" "$artifact_base"
+          {
+            echo "### Linux package size"
+            ls -lh "$package_path"
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "LINUX_ARTIFACT_NAME=$package_path" >> "$GITHUB_ENV"
+
+      - name: Upload Linux debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonance-linux-symbols-${{ github.event.release.tag_name }}
+          path: build/symbols/linux
+          retention-days: 30
 
       - name: Upload Linux artifact to release
         uses: softprops/action-gh-release@v2
@@ -255,7 +278,7 @@ jobs:
           }
 
       - name: Build Windows
-        run: flutter build windows --release --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
+        run: flutter build windows --release --obfuscate --split-debug-info=build/symbols/windows --dart-define=APP_VERSION=${{ steps.app_version.outputs.value }} --dart-define=OFFICIAL_CLOUD_BASE_URL=${{ env.OFFICIAL_CLOUD_BASE_URL }}
 
       - name: Package Windows output
         shell: pwsh
@@ -268,8 +291,17 @@ jobs:
           New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
           Copy-Item -Path "build\windows\x64\runner\Release\*" -Destination $packageDir -Recurse -Force
 
-          Compress-Archive -Path $packageDir -DestinationPath "$packageName.zip" -Force
+          Compress-Archive -Path $packageDir -DestinationPath "$packageName.zip" -CompressionLevel Optimal -Force
+          $sizeMb = [math]::Round((Get-Item "$packageName.zip").Length / 1MB, 2)
+          "### Windows package size`n- $packageName.zip: $sizeMb MB" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           "WINDOWS_ARTIFACT_NAME=$packageName.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Upload Windows debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: resonance-windows-symbols-${{ github.event.release.tag_name }}
+          path: build/symbols/windows
+          retention-days: 30
 
       - name: Upload Windows artifact to release
         uses: softprops/action-gh-release@v2

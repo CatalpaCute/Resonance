@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:rsstool/src/models/article.dart';
 import 'package:rsstool/src/models/feed_source.dart';
 import 'package:rsstool/src/models/user_profile.dart';
@@ -328,6 +330,60 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 80));
 
       expect(cloudService.uploadLog, isEmpty);
+    });
+
+    test(
+        'normalizes JPEG, PNG, and WebP cloud avatars to JPEG and rejects unsupported bytes',
+        () async {
+      const String code = 'AbCd1234EfGh56';
+      cloudService.usersByIdentityCode[code] = 'Cloud Catal';
+      await controller.signInWithIdentityCode(code);
+      await controller.setCloudServiceEnabled(true);
+
+      final img.Image sample = img.Image(width: 16, height: 12);
+      final Map<String, Uint8List> validInputs = <String, Uint8List>{
+        'jpg': Uint8List.fromList(img.encodeJpg(sample, quality: 85)),
+        'png': Uint8List.fromList(img.encodePng(sample)),
+        // Minimal 1x1 lossless WebP (VP8L) image.
+        'webp': Uint8List.fromList(const <int>[
+          0x52, 0x49, 0x46, 0x46, 0x1A, 0x00, 0x00, 0x00,
+          0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4C,
+          0x0D, 0x00, 0x00, 0x00, 0x2F, 0x00, 0x00, 0x00,
+          0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xFE,
+          0x07, 0x00,
+        ]),
+      };
+
+      for (final MapEntry<String, Uint8List> entry in validInputs.entries) {
+        cloudService.avatarsByIdentityCode[code] = entry.value;
+        await controller.downloadCurrentUserFromCloud();
+
+        final String? avatarPath = controller.currentUser?.avatarPath;
+        expect(avatarPath, isNotNull, reason: 'Failed for ${entry.key}');
+        final Uint8List savedBytes = await File(avatarPath!).readAsBytes();
+        expect(savedBytes.length, greaterThan(3));
+        expect(
+          savedBytes[0],
+          0xFF,
+          reason: 'Expected JPEG header for ${entry.key}',
+        );
+        expect(
+          savedBytes[1],
+          0xD8,
+          reason: 'Expected JPEG header for ${entry.key}',
+        );
+        expect(
+          savedBytes[2],
+          0xFF,
+          reason: 'Expected JPEG header for ${entry.key}',
+        );
+      }
+
+      cloudService.avatarsByIdentityCode[code] = Uint8List.fromList(
+        const <int>[0x42, 0x4D, 0x00, 0x01, 0x02, 0x03],
+      );
+      await controller.downloadCurrentUserFromCloud();
+      expect(controller.errorMessage, isNotNull);
     });
   });
 }
