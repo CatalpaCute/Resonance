@@ -75,10 +75,12 @@ class JsonStore {
     List<Article> newArticles,
   })> mergeAutoRefreshResults({
     required List<({FeedSource source, List<Article> articles})> refreshes,
+    required ReaderSettings expectedSettings,
     required DateTime fetchedAt,
   }) async {
     return (await _database()).mergeAutoRefreshResults(
       refreshes: refreshes,
+      expectedSettings: expectedSettings,
       fetchedAt: fetchedAt,
     );
   }
