@@ -1183,40 +1183,34 @@ class ReaderController extends ChangeNotifier {
               await Future.wait(fetchFutures);
           final List<_ControllerFeedFetchResult> successfulResults =
               fetchResults.whereType<_ControllerFeedFetchResult>().toList();
-
-          final List<FeedSource> updatedSources = <FeedSource>[];
-          final List<List<ParsedArticleDraft>> draftsPerSource =
-              <List<ParsedArticleDraft>>[];
-
-          final Map<String, FeedSource> updatedFeedsMap = <String, FeedSource>{
-            for (final FeedSource f in _feeds) f.id: f,
-          };
-
-          for (final _ControllerFeedFetchResult result in successfulResults) {
-            final FeedSource original = result.source;
-            final ParsedFeedResult parsed = result.parsedResult;
-            final FeedSource refreshedSource = original.copyWith(
-              title:
-                  original.title.trim().isEmpty ? parsed.title : original.title,
-              siteUrl: parsed.siteUrl,
-              iconUrl: parsed.iconUrl,
-              lastFetchedAt: DateTime.now(),
+          if (successfulResults.isNotEmpty) {
+            final List<
+                ({
+                  FeedSource source,
+                  String? fetchedTitle,
+                  String? fetchedSiteUrl,
+                  String? fetchedIconUrl,
+                  List<Article> articles,
+                })> refreshes = successfulResults
+                .map(
+                  (_ControllerFeedFetchResult result) =>
+                      _manualRefreshInput(result.source, result.parsedResult),
+                )
+                .toList(growable: false);
+            final merged = await _store.mergeManualRefreshResults(
+              refreshes: refreshes,
+              fetchedAt: DateTime.now(),
             );
-            updatedFeedsMap[original.id] = refreshedSource;
-            updatedSources.add(refreshedSource);
-            draftsPerSource.add(parsed.articles);
-          }
 
-          if (successfulResults.isNotEmpty) {
-            _setFeeds(updatedFeedsMap.values.toList(), dirty: true);
-            _mergeArticlesForSources(updatedSources, draftsPerSource);
+            // The database merge re-reads the current rows and never writes
+            // the pre-fetch controller snapshot back over newer user changes.
+            await reloadPersistedState();
+            if (merged.updatedSources.isNotEmpty) {
+              _markContentChangedForAutoSync();
+              _statusMessage =
+                  _strings.refreshedAllFeeds(merged.updatedSources.length);
+            }
           }
-
-          await _persistAll();
-          if (successfulResults.isNotEmpty) {
-            _markContentChangedForAutoSync();
-          }
-          _statusMessage = _strings.refreshedAllFeeds(candidates.length);
         } finally {
           for (final FeedSource source in candidates) {
             _refreshingFeedIds.remove(source.id);
@@ -1235,10 +1229,35 @@ class ReaderController extends ChangeNotifier {
     await _runBusy(
       _strings.refreshingFeed(source.title),
       () async {
-        await _refreshFeed(source);
-        await _persistAll();
-        _markContentChangedForAutoSync();
-        _statusMessage = _strings.refreshedFeed(source.title);
+        _refreshingFeedIds.add(source.id);
+        notifyListeners();
+        try {
+          final ParsedFeedResult parsed =
+              await _rssService.fetchFeed(source.url);
+          final merged = await _store.mergeManualRefreshResults(
+            refreshes: <({
+              FeedSource source,
+              String? fetchedTitle,
+              String? fetchedSiteUrl,
+              String? fetchedIconUrl,
+              List<Article> articles,
+            })>[
+              _manualRefreshInput(source, parsed),
+            ],
+            fetchedAt: DateTime.now(),
+          );
+
+          // A deleted, re-addressed, or superseded source is deliberately
+          // ignored by the transaction. Reload only after the merge attempt.
+          await reloadPersistedState();
+          if (merged.updatedSources.isNotEmpty) {
+            _markContentChangedForAutoSync();
+            _statusMessage = _strings.refreshedFeed(source.title);
+          }
+        } finally {
+          _refreshingFeedIds.remove(source.id);
+          notifyListeners();
+        }
       },
     );
   }
@@ -1506,25 +1525,37 @@ class ReaderController extends ChangeNotifier {
     _markContentChangedForAutoSync();
   }
 
-  Future<void> _refreshFeed(FeedSource source) async {
-    _refreshingFeedIds.add(source.id);
-    notifyListeners();
-    try {
-      final ParsedFeedResult parsed = await _rssService.fetchFeed(source.url);
-      final FeedSource updatedSource = source.copyWith(
-        title: source.title.trim().isEmpty ? parsed.title : source.title,
-        siteUrl: parsed.siteUrl,
-        iconUrl: parsed.iconUrl,
-        lastFetchedAt: DateTime.now(),
+  ({
+    FeedSource source,
+    String? fetchedTitle,
+    String? fetchedSiteUrl,
+    String? fetchedIconUrl,
+    List<Article> articles,
+  }) _manualRefreshInput(FeedSource source, ParsedFeedResult parsed) {
+    final List<Article> articles = parsed.articles.map((ParsedArticleDraft draft) {
+      return Article(
+        id: _rssService.stableArticleId(source.id, draft),
+        sourceId: source.id,
+        title: draft.title,
+        author: draft.author,
+        publishedAt: draft.publishedAt,
+        summary: draft.summary,
+        summaryHtml: draft.summaryHtml,
+        content: draft.content,
+        contentHtml: draft.contentHtml,
+        url: draft.url,
+        readState: ArticleReadState.unread,
+        starred: false,
+        savedForLater: false,
       );
-      _setFeeds(_feeds.map((FeedSource item) {
-        return item.id == source.id ? updatedSource : item;
-      }).toList());
-      _mergeArticlesForSource(updatedSource, parsed.articles);
-    } finally {
-      _refreshingFeedIds.remove(source.id);
-      notifyListeners();
-    }
+    }).toList(growable: false);
+    return (
+      source: source,
+      fetchedTitle: parsed.title,
+      fetchedSiteUrl: parsed.siteUrl,
+      fetchedIconUrl: parsed.iconUrl,
+      articles: articles,
+    );
   }
 
   void _mergeArticlesForSource(
