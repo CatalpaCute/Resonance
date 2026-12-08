@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -19,6 +21,7 @@ class StorageSpikeDatabase extends GeneratedDatabase {
         name: _databaseName,
         native: DriftNativeOptions(
           databasePath: () async => databasePath,
+          tempDirectoryPath: () async => Directory.systemTemp.path,
           setup: (database) {
             database.execute('PRAGMA journal_mode = WAL');
             database.execute('PRAGMA busy_timeout = 5000');
