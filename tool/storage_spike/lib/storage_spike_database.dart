@@ -9,11 +9,6 @@ class ProbeRows extends Table {
   IntColumn get id => integer().autoIncrement()();
 
   IntColumn get value => integer()();
-
-  @override
-  List<Index> get indexes => <Index>[
-        Index('storage_probe_value_idx', [value]),
-      ];
 }
 
 /// A deliberately tiny database used only to verify native Drift/SQLite
