@@ -361,6 +361,68 @@ void main() {
       );
     });
 
+    test(
+        'releases the attempt marker when a fetch fails after schedule changes',
+        () async {
+      final Directory directory = await Directory.systemTemp.createTemp();
+      final JsonStore foregroundStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final JsonStore workerStore =
+          JsonStore(documentsDirectoryResolver: () async => directory);
+      final _PausedFeedRequest rssService = _PausedFeedRequest();
+      final AutoRefreshEngine worker = AutoRefreshEngine(
+        store: workerStore,
+        rssService: rssService,
+      );
+      addTearDown(() async {
+        await worker.close();
+        await foregroundStore.close();
+        await directory.delete(recursive: true);
+      });
+
+      final ReaderSettings settings = ReaderSettings.defaults.copyWith(
+        autoRefreshMode: AutoRefreshMode.partial,
+      );
+      final FeedSource feed = FeedSource(
+        id: 'feed_1',
+        title: 'Feed One',
+        url: 'https://example.com/rss.xml',
+        enabled: true,
+        autoRefreshEnabled: true,
+        notificationEnabled: false,
+        autoRefreshIntervalMinutes: 60,
+      );
+      await foregroundStore.saveAll(
+        feeds: <FeedSource>[feed],
+        articles: <Article>[],
+        settings: settings,
+      );
+
+      final Future<AutoRefreshRunResult> running =
+          worker.refreshPersistedDueFeeds();
+      await rssService.started.future;
+      await foregroundStore.saveChanges(
+        feeds: <FeedSource>[
+          feed.copyWith(autoRefreshIntervalMinutes: 180),
+        ],
+      );
+      rssService.response.completeError(StateError('offline'));
+
+      final AutoRefreshRunResult result = await running;
+      final PersistedReaderState persisted = await foregroundStore.load();
+      final List<FeedSource> retryCandidates =
+          await workerStore.markAutoRefreshAttempts(
+        candidates: persisted.feeds,
+        expectedSettings: persisted.settings,
+        attemptedAt: DateTime.now(),
+      );
+
+      expect(result.attemptedCount, 1);
+      expect(result.refreshedCount, 0);
+      expect(persisted.feeds.single.autoRefreshIntervalMinutes, 180);
+      expect(retryCandidates, hasLength(1));
+    });
+
     test('aligns next refresh time to real-world boundaries', () {
       final DateTime now = DateTime.parse('2026-04-30T12:00:00Z');
       final ReaderSettings settings = ReaderSettings.defaults.copyWith(
