@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [master, "refactor/**"]
+    branches: [master]
   push:
     branches: [master, "refactor/**"]
   workflow_dispatch:
