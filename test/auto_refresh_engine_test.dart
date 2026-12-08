@@ -96,6 +96,7 @@ void main() {
       expect(result.refreshedCount, 1);
       expect(persisted.feeds.single.title, 'Renamed Feed');
       expect(persisted.feeds.single.folderId, 'folder_1');
+      expect(persisted.feeds.single.lastAutoRefreshAttemptAt, isNotNull);
       expect(persisted.articles.single.title, 'Updated title');
       expect(persisted.articles.single.readState, ArticleReadState.read);
       expect(persisted.articles.single.starred, isTrue);
