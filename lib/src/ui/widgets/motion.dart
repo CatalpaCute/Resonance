@@ -45,7 +45,7 @@ class FluidAnimatedSwitcher extends StatelessWidget {
           clipBehavior: clipBehavior,
           children: <Widget>[
             ...previousChildren,
-            if (currentChild != null) currentChild,
+            ?currentChild,
           ],
         );
       },

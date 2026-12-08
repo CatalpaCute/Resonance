@@ -52,6 +52,8 @@ class ReaderController extends ChangeNotifier {
     rssService: _rssService,
   );
 
+  AutoRefreshEngine get autoRefreshEngine => _autoRefreshEngine;
+
   List<FeedSource> _feeds = <FeedSource>[];
   List<Article> _articles = <Article>[];
   List<FeedSource> _readonlyFeeds = const <FeedSource>[];
@@ -283,6 +285,11 @@ class ReaderController extends ChangeNotifier {
       _activeSourceId = null;
     } catch (error) {
       _errorMessage = _strings.initializationFailed(error);
+      try {
+        await _loadUserState();
+      } on Object {
+        // Keep the original initialization error if user state also fails to load.
+      }
     } finally {
       _isReady = true;
       notifyListeners();
@@ -955,7 +962,13 @@ class ReaderController extends ChangeNotifier {
 
       _setFeeds(downloadedFeeds);
       _setArticles(downloadedArticles);
-      await _persistAll();
+      await _store.replaceLibrary(
+        feeds: _feeds,
+        articles: _articles,
+      );
+      _feedsDirty = false;
+      _articlesDirty = false;
+      notifyListeners();
       _currentUser = await _persistUserProfile(refreshedProfile.copyWith(
         displayName: identityResult?.userName == null
             ? refreshedProfile.displayName
@@ -1595,16 +1608,14 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _persistAll() async {
-    if (_feedsDirty) {
-      await _store.saveFeeds(_feeds);
+    if (_feedsDirty || _articlesDirty || _settingsDirty) {
+      await _store.saveChanges(
+        feeds: _feedsDirty ? _feeds : null,
+        articles: _articlesDirty ? _articles : null,
+        settings: _settingsDirty ? _settings : null,
+      );
       _feedsDirty = false;
-    }
-    if (_articlesDirty) {
-      await _store.saveArticles(_articles);
       _articlesDirty = false;
-    }
-    if (_settingsDirty) {
-      await _store.saveSettings(_settings);
       _settingsDirty = false;
     }
     notifyListeners();
@@ -1764,6 +1775,7 @@ class ReaderController extends ChangeNotifier {
   @override
   void dispose() {
     _cancelContentAutoSync();
+    unawaited(_store.close());
     super.dispose();
   }
 

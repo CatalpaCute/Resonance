@@ -11,7 +11,7 @@ import 'subscription_notification_service.dart';
 class AndroidAutoRefreshService with WidgetsBindingObserver {
   AndroidAutoRefreshService({
     required this.controller,
-  }) : _engine = AutoRefreshEngine.defaultInstance();
+  }) : _engine = controller.autoRefreshEngine;
 
   final ReaderController controller;
   final AutoRefreshEngine _engine;

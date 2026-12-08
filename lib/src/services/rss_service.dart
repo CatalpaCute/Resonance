@@ -569,13 +569,10 @@ class RssService {
     final String? headerEncoding = _charsetFromContentType(contentTypeHeader);
     final String? xmlEncoding = _xmlDeclaredEncoding(bytes);
     final List<String> candidates = <String>[
-      if (bomEncoding != null) bomEncoding,
-      if (headerEncoding != null && headerEncoding != bomEncoding)
-        headerEncoding,
-      if (xmlEncoding != null &&
-          xmlEncoding != bomEncoding &&
-          xmlEncoding != headerEncoding)
-        xmlEncoding,
+      ?bomEncoding,
+      if (headerEncoding != bomEncoding) ?headerEncoding,
+      if (xmlEncoding != bomEncoding && xmlEncoding != headerEncoding)
+        ?xmlEncoding,
       'utf-8',
       'latin1',
     ];

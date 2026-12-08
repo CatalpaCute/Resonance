@@ -583,7 +583,7 @@ class CompactBookmarkFilterHeader extends StatelessWidget {
                       scrollDirection: Axis.horizontal,
                       padding: EdgeInsets.zero,
                       itemCount: sources.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
                       itemBuilder: (BuildContext context, int index) {
                         final FeedSource source = sources[index];
                         final bool selected =

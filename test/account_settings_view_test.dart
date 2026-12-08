@@ -17,16 +17,18 @@ import 'test_support/fake_official_cloud_service.dart';
 void main() {
   group('AccountSettingsView', () {
     late Directory documentsDir;
+    late JsonStore store;
     late ReaderController controller;
     late FakeOfficialCloudService cloudService;
 
     setUp(() async {
       documentsDir = await Directory.systemTemp.createTemp('rsstool_account_');
       cloudService = FakeOfficialCloudService();
+      store = JsonStore(
+        documentsDirectoryResolver: () async => documentsDir,
+      );
       controller = ReaderController(
-        store: JsonStore(
-          documentsDirectoryResolver: () async => documentsDir,
-        ),
+        store: store,
         cloudServiceResolver: DefaultCloudServiceResolver(
           officialCloudService: cloudService,
         ),
@@ -36,6 +38,8 @@ void main() {
     });
 
     tearDown(() async {
+      controller.dispose();
+      await store.close();
       if (await documentsDir.exists()) {
         await documentsDir.delete(recursive: true);
       }
@@ -138,9 +142,15 @@ void main() {
       final JsonStore reloadedStore = JsonStore(
         documentsDirectoryResolver: () async => documentsDir,
       );
-      final persisted = await reloadedStore.load();
-      expect(
-          persisted.settings.cloudContentMode, CloudContentMode.privateCloud);
+      try {
+        final persisted = await reloadedStore.load();
+        expect(
+          persisted.settings.cloudContentMode,
+          CloudContentMode.privateCloud,
+        );
+      } finally {
+        await reloadedStore.close();
+      }
     });
 
     testWidgets(

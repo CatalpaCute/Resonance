@@ -62,6 +62,8 @@ class AutoRefreshEngine {
   final JsonStore _store;
   final RssService _rssService;
 
+  Future<void> close() => _store.close();
+
   factory AutoRefreshEngine.defaultInstance() {
     return AutoRefreshEngine(
       store: JsonStore(),
@@ -383,9 +385,10 @@ class AutoRefreshEngine {
     }
 
     // 6. Save all final state to disk once
-    await _store.saveFeeds(feeds);
-    await _store.saveArticles(articles);
-    await _store.saveSettings(state.settings);
+    await _store.replaceLibrary(
+      feeds: feeds,
+      articles: articles,
+    );
 
     return AutoRefreshRunResult(
       attemptedCount: attempts.length,

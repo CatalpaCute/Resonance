@@ -26,24 +26,32 @@ void resonanceAutoRefreshCallbackDispatcher() {
     final AutoRefreshEngine engine = AutoRefreshEngine.defaultInstance();
 
     try {
-      final AutoRefreshRunResult result =
-          await engine.refreshPersistedDueFeeds();
-      final persistedState = await engine.loadPersistedState();
-      await SubscriptionNotificationService.showBackgroundAutoRefreshNotifications(
-        settings: persistedState.settings,
-        result: result,
-      );
-    } catch (error, stackTrace) {
-      debugPrint('Auto-refresh worker failed: $error\n$stackTrace');
-    }
+      try {
+        final AutoRefreshRunResult result =
+            await engine.refreshPersistedDueFeeds();
+        final persistedState = await engine.loadPersistedState();
+        await SubscriptionNotificationService.showBackgroundAutoRefreshNotifications(
+          settings: persistedState.settings,
+          result: result,
+        );
+      } catch (error, stackTrace) {
+        debugPrint('Auto-refresh worker failed: $error\n$stackTrace');
+      }
 
-    try {
-      await AndroidAutoRefreshScheduler.syncFromPersistedState(engine: engine);
-    } catch (error, stackTrace) {
-      debugPrint('Auto-refresh worker reschedule failed: $error\n$stackTrace');
-    }
+      try {
+        await AndroidAutoRefreshScheduler.syncFromPersistedState(engine: engine);
+      } catch (error, stackTrace) {
+        debugPrint('Auto-refresh worker reschedule failed: $error\n$stackTrace');
+      }
 
-    return true;
+      return true;
+    } finally {
+      try {
+        await engine.close();
+      } catch (error, stackTrace) {
+        debugPrint('Auto-refresh worker database close failed: $error\n$stackTrace');
+      }
+    }
   });
 }
 
