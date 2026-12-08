@@ -38,9 +38,11 @@ Dart 3.10 or select and validate an older dependency line. Do not quietly
 introduce a dependency that invalidates the published SDK constraint.
 
 The current sqlite3 3.x native-assets implementation provides prebuilt native
-SQLite libraries for Android, Linux, and Windows. Do not add the obsolete
+SQLite libraries for Android, Linux, and Windows. Under the repository's pinned
+Flutter 3.41.9 / Dart 3.11.5 toolchain, the isolated spike currently resolves
+sqlite3 3.5.2 (confirmed by CI dependency resolution). Do not add the obsolete
 sqlite3_flutter_libs 0.5.x build-script package. The selected drift_flutter
-release uses the no-op 0.6.0+eol compatibility package to prevent the old
+release pulls the no-op 0.6.0+eol compatibility package to prevent the old
 0.5.x scripts from being pulled in.
 
 References:
