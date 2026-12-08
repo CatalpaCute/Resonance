@@ -275,7 +275,7 @@ class AutoRefreshEngine {
         return _FeedFetchResult(source: source, parsedResult: parsed);
       } catch (error, stackTrace) {
         developer.log(
-          'Automatic refresh failed for \${source.url}',
+          'Automatic refresh failed for ${source.url}',
           name: 'AutoRefreshEngine',
           error: error,
           stackTrace: stackTrace,
