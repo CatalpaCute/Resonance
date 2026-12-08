@@ -55,7 +55,7 @@ class StorageSpikeDatabase extends GeneratedDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (Migrator migrator) async {
+        onCreate: (_) async {
           await customStatement('''
             CREATE TABLE storage_probe (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
