@@ -37,6 +37,8 @@ void main() {
     });
 
     tearDown(() async {
+      controller.dispose();
+      await store.close();
       if (await documentsDir.exists()) {
         await documentsDir.delete(recursive: true);
       }

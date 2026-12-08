@@ -19,6 +19,7 @@ void main() {
     });
 
     tearDown(() async {
+      await store.close();
       if (await documentsDir.exists()) {
         await documentsDir.delete(recursive: true);
       }
