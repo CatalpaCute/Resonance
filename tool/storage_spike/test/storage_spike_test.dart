@@ -18,13 +18,13 @@ void main() {
       }
     });
 
-    String get databasePath =>
+    String databasePath() =>
         '${tempDirectory.path}${Platform.pathSeparator}library.sqlite';
 
     test('creates, commits, closes and reopens a native SQLite database',
         () async {
       final StorageSpikeDatabase first =
-          StorageSpikeDatabase.openAt(databasePath);
+          StorageSpikeDatabase.openAt(databasePath());
 
       await first.insertProbe(17);
       expect(await first.readProbeValues(), <int>[17]);
