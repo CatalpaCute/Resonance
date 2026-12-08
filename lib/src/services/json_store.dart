@@ -70,6 +70,14 @@ class JsonStore {
     );
   }
 
+  Future<void> releaseAutoRefreshAttempts({
+    required List<FeedSource> candidates,
+  }) async {
+    await (await _database()).releaseAutoRefreshAttempts(
+      candidates: candidates,
+    );
+  }
+
   Future<({
     List<FeedSource> updatedSources,
     List<Article> newArticles,
