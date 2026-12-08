@@ -314,6 +314,33 @@ class LibraryDatabase extends _$LibraryDatabase {
     });
   }
 
+  /// Releases refresh-attempt markers after a fetch completes without a
+  /// successful merge. A token check prevents an older worker from clearing a
+  /// newer worker's in-flight marker.
+  Future<void> releaseAutoRefreshAttempts({
+    required List<FeedSource> candidates,
+  }) async {
+    if (candidates.isEmpty) {
+      return;
+    }
+
+    await transaction(() async {
+      for (final FeedSource candidate in candidates) {
+        final String key = '$_autoRefreshAttemptPrefix${candidate.id}';
+        final String? expectedToken =
+            candidate.lastAutoRefreshAttemptAt?.toUtc().toIso8601String();
+        final marker = await (select(storageMetadata)
+              ..where((StorageMetadata table) => table.key.equals(key)))
+            .getSingleOrNull();
+        if (marker != null && marker.value == expectedToken) {
+          await (delete(storageMetadata)
+                ..where((StorageMetadata table) => table.key.equals(key)))
+              .go();
+        }
+      }
+    });
+  }
+
   /// Applies fetched content to the latest database state in one transaction.
   ///
   /// Only feeds that still exist, still use the requested URL, and still own
