@@ -324,6 +324,7 @@ class LibraryDatabase extends _$LibraryDatabase {
     List<Article> newArticles,
   })> mergeAutoRefreshResults({
     required List<({FeedSource source, List<Article> articles})> refreshes,
+    required ReaderSettings expectedSettings,
     required DateTime fetchedAt,
   }) async {
     if (refreshes.isEmpty) {
@@ -368,9 +369,18 @@ class LibraryDatabase extends _$LibraryDatabase {
           continue;
         }
 
+        final bool settingsUnchanged =
+            currentSettings.autoRefreshMode == expectedSettings.autoRefreshMode &&
+                currentSettings.globalAutoRefreshIntervalMinutes ==
+                    expectedSettings.globalAutoRefreshIntervalMinutes;
         final FeedSource? current = feedsById[attemptedSource.id];
-        if (current == null ||
+        if (!settingsUnchanged ||
+            current == null ||
             current.url != attemptedSource.url ||
+            current.enabled != attemptedSource.enabled ||
+            current.autoRefreshEnabled != attemptedSource.autoRefreshEnabled ||
+            current.autoRefreshIntervalMinutes !=
+                attemptedSource.autoRefreshIntervalMinutes ||
             current.lastFetchedAt != attemptedSource.lastFetchedAt ||
             !_isAutoRefreshEligible(currentSettings, current)) {
           await (delete(storageMetadata)
