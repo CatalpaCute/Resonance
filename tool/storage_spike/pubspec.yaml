@@ -1,0 +1,16 @@
+name: resonance_storage_spike
+description: Isolated native Drift/SQLite compatibility spike for Resonance.
+publish_to: none
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+
+dependencies:
+  drift: ^2.35.4
+  drift_flutter: ^0.3.1
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
