@@ -10,6 +10,7 @@ import '../../state/reader_controller.dart';
 import '../../theme/app_theme.dart';
 import 'desktop_smooth_scroll.dart';
 import 'glass_card.dart';
+import 'motion.dart';
 import 'network_image_box.dart';
 
 const Duration _compactFilterMotionDuration = Duration(milliseconds: 220);
@@ -1224,7 +1225,7 @@ class _SourceTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
+                    FluidNumericText(
                       strings.sourceStats(count, unread),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: palette.secondaryText,

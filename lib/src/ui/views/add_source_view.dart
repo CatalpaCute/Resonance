@@ -11,6 +11,7 @@ import '../widgets/auto_refresh_interval_picker.dart';
 import '../widgets/desktop_smooth_scroll.dart';
 import '../widgets/feed_editor_dialog.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/motion.dart';
 import '../widgets/network_image_box.dart';
 
 class AddSourceView extends StatefulWidget {
@@ -314,7 +315,7 @@ class _AddSourceViewState extends State<AddSourceView> {
         await widget.controller.refreshSource(feed.id);
         return;
       case 'edit':
-        final FeedEditorResult? result = await showDialog<FeedEditorResult>(
+        final FeedEditorResult? result = await showFluidDialog<FeedEditorResult>(
           context: context,
           builder: (BuildContext dialogContext) {
             return FeedEditorDialog(
@@ -359,7 +360,7 @@ class _AddSourceViewState extends State<AddSourceView> {
         }
         return;
       case 'delete':
-        final bool? confirmed = await showDialog<bool>(
+        final bool? confirmed = await showFluidDialog<bool>(
           context: context,
           builder: (BuildContext dialogContext) {
             final AppStrings strings = dialogContext.strings;

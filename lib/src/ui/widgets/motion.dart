@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 const Duration kFluidMotionDuration = Duration(milliseconds: 320);
@@ -152,5 +154,127 @@ class _MotionEntranceState extends State<MotionEntrance>
       begin: widget.offset,
       end: Offset.zero,
     ).animate(curved);
+  }
+}
+
+/// Unified dialog transition matching Resonance's calm scale-and-fade language.
+Future<T?> showFluidDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  bool useRootNavigator = true,
+}) {
+  final bool disableAnimations =
+      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+  final String barrierLabel =
+      MaterialLocalizations.of(context).modalBarrierDismissLabel;
+
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: barrierLabel,
+    barrierColor: Colors.black.withValues(alpha: 0.44),
+    useRootNavigator: useRootNavigator,
+    transitionDuration:
+        disableAnimations ? Duration.zero : kFluidMotionFastDuration,
+    pageBuilder: (
+      BuildContext dialogContext,
+      Animation<double> animation,
+      Animation<double> secondaryAnimation,
+    ) {
+      return builder(dialogContext);
+    },
+    transitionBuilder: (
+      BuildContext dialogContext,
+      Animation<double> animation,
+      Animation<double> secondaryAnimation,
+      Widget child,
+    ) {
+      if (disableAnimations) {
+        return child;
+      }
+      final Animation<double> curved = CurvedAnimation(
+        parent: animation,
+        curve: kFluidMotionCurve,
+        reverseCurve: Curves.easeIn,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
+/// Smoothly transitions numeric labels (e.g. unread counts) with tabular
+/// figures and a subtle vertical nudge, avoiding horizontal layout jitter.
+class FluidNumericText extends StatelessWidget {
+  const FluidNumericText(
+    this.text, {
+    super.key,
+    this.style,
+    this.maxLines = 1,
+    this.alignment = Alignment.centerLeft,
+  });
+
+  final String text;
+  final TextStyle? style;
+  final int maxLines;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle effectiveStyle = (style ?? const TextStyle()).copyWith(
+      fontFeatures: const <ui.FontFeature>[ui.FontFeature.tabularFigures()],
+    );
+    final bool disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (disableAnimations) {
+      return Text(
+        text,
+        maxLines: maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: effectiveStyle,
+      );
+    }
+
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: kFluidMotionFastDuration,
+        switchInCurve: kFluidMotionCurve,
+        switchOutCurve: Curves.easeIn,
+        layoutBuilder: (Widget? currentChild, List<Widget> previousChildren) {
+          return Stack(
+            alignment: alignment,
+            children: <Widget>[
+              ...previousChildren,
+              ?currentChild,
+            ],
+          );
+        },
+        transitionBuilder: (Widget child, Animation<double> animation) {
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.28),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+          );
+        },
+        child: Text(
+          text,
+          key: ValueKey<String>(text),
+          maxLines: maxLines,
+          overflow: TextOverflow.ellipsis,
+          style: effectiveStyle,
+        ),
+      ),
+    );
   }
 }

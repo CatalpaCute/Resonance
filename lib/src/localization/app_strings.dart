@@ -1276,6 +1276,116 @@ class AppStrings {
         zhHant: '帳號資料還沒同步完成，應用會在下次連網後繼續補傳。',
         en: 'Account details are still waiting to sync. The app will retry automatically the next time it can reach the cloud.',
       );
+  String get readerTypographyTooltip => _text(
+        zhCn: '阅读排版',
+        zhHant: '閱讀排版',
+        en: 'Reading typography',
+      );
+  String readerFocusModeTooltip(bool expanded) => _text(
+        zhCn: expanded ? '退出专注阅读' : '专注阅读',
+        zhHant: expanded ? '退出專注閱讀' : '專注閱讀',
+        en: expanded ? 'Exit focus mode' : 'Focus mode',
+      );
+  String get imageViewerCloseTooltip => _text(
+        zhCn: '关闭预览',
+        zhHant: '關閉預覽',
+        en: 'Close preview',
+      );
+  String get undoAction => _text(
+        zhCn: '撤销',
+        zhHant: '復原',
+        en: 'Undo',
+      );
+  String get markedAsReadToast => _text(
+        zhCn: '已标记为已读',
+        zhHant: '已標記為已讀',
+        en: 'Marked as read',
+      );
+  String get markedAsUnreadToast => _text(
+        zhCn: '已标记为未读',
+        zhHant: '已標記為未讀',
+        en: 'Marked as unread',
+      );
+  String get removedFromBookmarksToast => _text(
+        zhCn: '已移出当前书签列表',
+        zhHant: '已移出目前書籤清單',
+        en: 'Removed from current bookmarks',
+      );
+  String get previousArticle => _text(
+        zhCn: '上一篇',
+        zhHant: '上一篇',
+        en: 'Previous',
+      );
+  String get nextArticle => _text(
+        zhCn: '下一篇',
+        zhHant: '下一篇',
+        en: 'Next',
+      );
+  String get copyCodeTooltip => _text(
+        zhCn: '复制代码',
+        zhHant: '複製程式碼',
+        en: 'Copy code',
+      );
+  String get copiedCodeLabel => _text(
+        zhCn: '已复制',
+        zhHant: '已複製',
+        en: 'Copied',
+      );
+  String get keyboardShortcutsTitle => _text(
+        zhCn: '键盘快捷键',
+        zhHant: '鍵盤快速鍵',
+        en: 'Keyboard shortcuts',
+      );
+  String get shortcutSearch => _text(
+        zhCn: '全局搜索',
+        zhHant: '全域搜尋',
+        en: 'Global search',
+      );
+  String get shortcutNextArticle => _text(
+        zhCn: '下一篇文章',
+        zhHant: '下一篇文章',
+        en: 'Next article',
+      );
+  String get shortcutPreviousArticle => _text(
+        zhCn: '上一篇文章',
+        zhHant: '上一篇文章',
+        en: 'Previous article',
+      );
+  String get shortcutToggleRead => _text(
+        zhCn: '切换已读 / 未读',
+        zhHant: '切換已讀 / 未讀',
+        en: 'Toggle read state',
+      );
+  String get shortcutToggleStar => _text(
+        zhCn: '切换收藏',
+        zhHant: '切換收藏',
+        en: 'Toggle star',
+      );
+  String get shortcutToggleReadLater => _text(
+        zhCn: '切换稍后读',
+        zhHant: '切換稍後讀',
+        en: 'Toggle read later',
+      );
+  String get shortcutToggleFocus => _text(
+        zhCn: '切换专注阅读',
+        zhHant: '切換專注閱讀',
+        en: 'Toggle focus mode',
+      );
+  String get shortcutRefresh => _text(
+        zhCn: '刷新全部订阅',
+        zhHant: '重新整理全部訂閱',
+        en: 'Refresh all feeds',
+      );
+  String get shortcutExitFocus => _text(
+        zhCn: '退出专注阅读',
+        zhHant: '退出專注閱讀',
+        en: 'Exit focus mode',
+      );
+  String get shortcutHelp => _text(
+        zhCn: '显示快捷键',
+        zhHant: '顯示快速鍵',
+        en: 'Show shortcuts',
+      );
 }
 
 extension AppStringsBuildContextX on BuildContext {

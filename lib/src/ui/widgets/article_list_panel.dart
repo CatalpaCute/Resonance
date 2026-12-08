@@ -211,6 +211,9 @@ class _ArticleListPanelState extends State<ArticleListPanel> {
             MobileWorkspaceMode.singlePane
         : controller.settings.desktopWorkspaceMode ==
             DesktopWorkspaceMode.focusedReader;
+    final bool isRefreshing = controller.isBusy ||
+        (controller.activeSourceId != null &&
+            controller.isFeedRefreshing(controller.activeSourceId!));
     final String? activeArticleId = _activeArticleIdForList(articles);
 
     final Widget content = Padding(
@@ -290,7 +293,30 @@ class _ArticleListPanelState extends State<ArticleListPanel> {
                   mobileHomeRestyled ? 16 : (compactMobileListRoute ? 14 : 10),
             ),
           ],
-          if (articles.isEmpty)
+          AnimatedSize(
+            duration: kFluidMotionFastDuration,
+            curve: kFluidMotionCurve,
+            child: isRefreshing && articles.isNotEmpty
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        minHeight: 2.5,
+                        backgroundColor: AppTheme.paletteOf(context).divider,
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          if (articles.isEmpty && isRefreshing)
+            Expanded(
+              child: _ArticleSkeletonList(
+                compact: compact,
+                layered: useLayeredCards,
+              ),
+            )
+          else if (articles.isEmpty)
             Expanded(
               child: _EmptyListState(compact: compact),
             )
@@ -336,39 +362,68 @@ class _ArticleListPanelState extends State<ArticleListPanel> {
                     itemBuilder: (BuildContext context, int index) {
                       final Article article = articles[index];
                       final bool active = activeArticleId == article.id;
+                      final Widget tile = _ArticleTile(
+                        compact: compact,
+                        article: article,
+                        active: active,
+                        sourceTitle:
+                            controller.sourceTitleForArticle(article),
+                        density: controller.settings.articleListDensity,
+                        mobileEmphasis: compactMobileListRoute,
+                        hideBottomActions: mobileHomeRestyled,
+                        layered: useLayeredCards,
+                        onOpen: () {
+                          setState(() {
+                            _keyboardSelectedArticleId = article.id;
+                          });
+                          controller.selectArticle(
+                            article,
+                            openInReaderRoute: useSeparateReaderRoute,
+                          );
+                        },
+                        onStarToggle: () => _handleStarToggle(
+                          context,
+                          controller,
+                          route,
+                          article,
+                        ),
+                        onSaveToggle: () => _handleSaveToggle(
+                          context,
+                          controller,
+                          route,
+                          article,
+                        ),
+                        onReadToggle: () => _handleReadToggle(
+                          context,
+                          controller,
+                          article,
+                        ),
+                      );
+                      final Widget interactiveTile = compact
+                          ? _SwipeableArticleTile(
+                              article: article,
+                              cardRadius: compactMobileListRoute
+                                  ? AppDimens.radiusLg
+                                  : 16,
+                              onReadToggle: () => _handleReadToggle(
+                                context,
+                                controller,
+                                article,
+                              ),
+                              onSaveToggle: () => _handleSaveToggle(
+                                context,
+                                controller,
+                                route,
+                                article,
+                              ),
+                              child: tile,
+                            )
+                          : tile;
                       return KeyedSubtree(
                         key: active
                             ? _activeItemKey
                             : ValueKey<String>(article.id),
-                        child: _ArticleTile(
-                          compact: compact,
-                          article: article,
-                          active: active,
-                          sourceTitle:
-                              controller.sourceTitleForArticle(article),
-                          density: controller.settings.articleListDensity,
-                          mobileEmphasis: compactMobileListRoute,
-                          hideBottomActions: mobileHomeRestyled,
-                          layered: useLayeredCards,
-                          onOpen: () {
-                            setState(() {
-                              _keyboardSelectedArticleId = article.id;
-                            });
-                            controller.selectArticle(
-                              article,
-                              openInReaderRoute: useSeparateReaderRoute,
-                            );
-                          },
-                          onStarToggle: () {
-                            controller.toggleStarred(article);
-                          },
-                          onSaveToggle: () {
-                            controller.toggleSavedForLater(article);
-                          },
-                          onReadToggle: () {
-                            controller.toggleReadState(article);
-                          },
-                        ),
+                        child: interactiveTile,
                       );
                     },
                   ),
@@ -395,6 +450,91 @@ class _ArticleListPanelState extends State<ArticleListPanel> {
       offset: compact ? const Offset(0, 0.018) : const Offset(0.018, 0),
       child: content,
     );
+  }
+
+  void _handleReadToggle(
+    BuildContext context,
+    ReaderController controller,
+    Article article,
+  ) {
+    final bool wasRead = article.isRead;
+    controller.toggleReadState(article);
+    if (controller.showOnlyUnread && !wasRead) {
+      _showUndoSnackBar(
+        context,
+        message: context.strings.markedAsReadToast,
+        onUndo: () => controller.toggleReadState(
+          article.copyWith(readState: ArticleReadState.read),
+        ),
+      );
+    }
+  }
+
+  void _handleStarToggle(
+    BuildContext context,
+    ReaderController controller,
+    AppRouteId route,
+    Article article,
+  ) {
+    final bool wasStarred = article.starred;
+    controller.toggleStarred(article);
+    if (route == AppRouteId.bookmarks &&
+        controller.bookmarkFilter == BookmarkFilter.starred &&
+        wasStarred) {
+      _showUndoSnackBar(
+        context,
+        message: context.strings.removedFromBookmarksToast,
+        onUndo: () => controller.toggleStarred(
+          article.copyWith(starred: false),
+        ),
+      );
+    }
+  }
+
+  void _handleSaveToggle(
+    BuildContext context,
+    ReaderController controller,
+    AppRouteId route,
+    Article article,
+  ) {
+    final bool wasSaved = article.savedForLater;
+    controller.toggleSavedForLater(article);
+    if (route == AppRouteId.bookmarks &&
+        controller.bookmarkFilter == BookmarkFilter.savedForLater &&
+        wasSaved) {
+      _showUndoSnackBar(
+        context,
+        message: context.strings.removedFromBookmarksToast,
+        onUndo: () => controller.toggleSavedForLater(
+          article.copyWith(savedForLater: false),
+        ),
+      );
+    }
+  }
+
+  void _showUndoSnackBar(
+    BuildContext context, {
+    required String message,
+    required VoidCallback onUndo,
+  }) {
+    final ScaffoldMessengerState? messenger =
+        ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) {
+      return;
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+          content: Text(message),
+          action: SnackBarAction(
+            label: context.strings.undoAction,
+            onPressed: onUndo,
+          ),
+        ),
+      );
   }
 }
 
@@ -474,18 +614,30 @@ class _ArticleTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              if (layered && active)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Container(
-                    width: 28,
-                    height: 3,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
+              AnimatedSize(
+                duration: kFluidMotionFastDuration,
+                curve: kFluidMotionCurve,
+                alignment: Alignment.topLeft,
+                child: AnimatedOpacity(
+                  opacity: layered && active ? 1 : 0,
+                  duration: kFluidMotionFastDuration,
+                  curve: kFluidMotionCurve,
+                  child: layered && active
+                      ? Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Container(
+                            width: 28,
+                            height: 3,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary
+                                  .withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
+              ),
               Row(
                 children: <Widget>[
                   Expanded(
@@ -522,21 +674,31 @@ class _ArticleTile extends StatelessWidget {
                 ],
               ),
               SizedBox(height: mobileEmphasis ? 10 : 8),
-              Text(
-                article.title,
-                maxLines: titleLines,
-                overflow: TextOverflow.ellipsis,
-                style: (compact
+              AnimatedDefaultTextStyle(
+                duration: kFluidMotionFastDuration,
+                curve: kFluidMotionCurve,
+                style: ((compact
                         ? theme.textTheme.titleMedium
-                        : theme.textTheme.titleSmall)
-                    ?.copyWith(
+                        : theme.textTheme.titleSmall) ??
+                    const TextStyle())
+                    .copyWith(
                   fontSize: mobileEmphasis
                       ? 18.5
                       : compact
                           ? null
                           : 15.5,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                  fontWeight: active
+                      ? FontWeight.w700
+                      : (article.isRead ? FontWeight.w500 : FontWeight.w600),
+                  color: article.isRead
+                      ? palette.secondaryText
+                      : theme.textTheme.titleMedium?.color,
                   height: mobileEmphasis ? 1.24 : 1.3,
+                ),
+                child: Text(
+                  article.title,
+                  maxLines: titleLines,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               SizedBox(height: mobileEmphasis ? 8 : 6),
@@ -650,14 +812,213 @@ class _ReadMarker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: isRead ? Colors.transparent : color,
-        border: isRead ? Border.all(color: borderColor) : null,
+    return AnimatedScale(
+      scale: isRead ? 0.88 : 1.0,
+      duration: kFluidMotionFastDuration,
+      curve: kFluidMotionCurve,
+      child: AnimatedContainer(
+        duration: kFluidMotionFastDuration,
+        curve: kFluidMotionCurve,
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: isRead ? Colors.transparent : color,
+          border: Border.all(
+            color: isRead ? borderColor : color,
+            width: 1,
+          ),
+        ),
       ),
+    );
+  }
+}
+
+class _SwipeableArticleTile extends StatelessWidget {
+  const _SwipeableArticleTile({
+    required this.article,
+    required this.cardRadius,
+    required this.onReadToggle,
+    required this.onSaveToggle,
+    required this.child,
+  });
+
+  final Article article;
+  final double cardRadius;
+  final VoidCallback onReadToggle;
+  final VoidCallback onSaveToggle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(cardRadius),
+      child: Dismissible(
+        key: ValueKey<String>('swipe-${article.id}'),
+        movementDuration: kFluidMotionFastDuration,
+        resizeDuration: kFluidMotionFastDuration,
+        confirmDismiss: (DismissDirection direction) async {
+          HapticFeedback.lightImpact();
+          if (direction == DismissDirection.startToEnd) {
+            onReadToggle();
+          } else if (direction == DismissDirection.endToStart) {
+            onSaveToggle();
+          }
+          return false;
+        },
+        background: Container(
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(
+            color: palette.primarySoft,
+            borderRadius: BorderRadius.circular(cardRadius),
+          ),
+          child: Icon(
+            article.isRead
+                ? Icons.mark_email_unread_outlined
+                : Icons.done_rounded,
+            color: theme.colorScheme.primary,
+            size: 22,
+          ),
+        ),
+        secondaryBackground: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(
+            color: palette.primarySoft,
+            borderRadius: BorderRadius.circular(cardRadius),
+          ),
+          child: Icon(
+            article.savedForLater
+                ? Icons.bookmark_remove_rounded
+                : Icons.bookmark_add_rounded,
+            color: theme.colorScheme.primary,
+            size: 22,
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _ArticleSkeletonList extends StatefulWidget {
+  const _ArticleSkeletonList({
+    required this.compact,
+    required this.layered,
+  });
+
+  final bool compact;
+  final bool layered;
+
+  @override
+  State<_ArticleSkeletonList> createState() => _ArticleSkeletonListState();
+}
+
+class _ArticleSkeletonListState extends State<_ArticleSkeletonList>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final bool disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (BuildContext context, Widget? _) {
+        final double opacity =
+            disableAnimations ? 0.5 : (0.32 + _pulseController.value * 0.32);
+        final Color barColor = palette.divider.withValues(alpha: opacity);
+
+        return ListView.separated(
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: 5,
+          separatorBuilder: (_, _) => SizedBox(height: widget.layered ? 12 : 8),
+          itemBuilder: (BuildContext context, int index) {
+            return Container(
+              padding: EdgeInsets.all(widget.compact ? 14 : 16),
+              decoration: BoxDecoration(
+                color: widget.layered
+                    ? palette.panelBackground
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(
+                  widget.compact ? AppDimens.radiusLg : AppDimens.radiusMd,
+                ),
+                border: widget.layered
+                    ? Border.all(color: palette.border.withValues(alpha: 0.7))
+                    : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: barColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        width: 96,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: barColor,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: barColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 210,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: barColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: barColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

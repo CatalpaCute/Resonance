@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +15,7 @@ import '../models/article.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 import '../state/reader_controller.dart';
+import '../theme/app_dimens.dart';
 import '../theme/app_theme.dart';
 import '../utils/global_search.dart';
 import 'views/add_source_view.dart';
@@ -160,6 +163,8 @@ class _ReaderHomeState extends State<ReaderHome> {
   int _mobileSearchSelectedIndex = -1;
   String _lastMobileSearchQuery = '';
   bool _desktopSettingsOpen = false;
+  bool _desktopReaderFocusMode = false;
+  bool _resizingListPane = false;
   String? _settingsSubPageTitle;
   bool _lastCompactLayout = true;
   AppRouteId? _lastObservedRoute;
@@ -210,14 +215,120 @@ class _ReaderHomeState extends State<ReaderHome> {
     if (_mobileSearchActive && _handleMobileSearchKeyboard(event)) {
       return true;
     }
-    if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.keyK ||
-        !HardwareKeyboard.instance.isControlPressed ||
-        _lastCompactLayout) {
+    if (event is! KeyDownEvent || _lastCompactLayout) {
       return false;
     }
-    _searchFocusNode.requestFocus();
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    if (event.logicalKey == LogicalKeyboardKey.keyK &&
+        (keyboard.isControlPressed || keyboard.isMetaPressed)) {
+      _searchFocusNode.requestFocus();
+      return true;
+    }
+    if (_desktopSettingsOpen ||
+        _isTextInputFocused() ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape &&
+        _desktopReaderFocusMode) {
+      setState(() {
+        _desktopReaderFocusMode = false;
+      });
+      return true;
+    }
+    if (keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed) {
+      return false;
+    }
+    if (event.character == '?' ||
+        (event.logicalKey == LogicalKeyboardKey.slash &&
+            keyboard.isShiftPressed)) {
+      _showKeyboardShortcutsDialog();
+      return true;
+    }
+    if (keyboard.isShiftPressed) {
+      return false;
+    }
+
+    final LogicalKeyboardKey key = event.logicalKey;
+    if (key == LogicalKeyboardKey.keyJ) {
+      return _selectAdjacentDesktopArticle(1);
+    }
+    if (key == LogicalKeyboardKey.keyK) {
+      return _selectAdjacentDesktopArticle(-1);
+    }
+    if (key == LogicalKeyboardKey.keyR) {
+      unawaited(controller.refreshAllFeeds());
+      return true;
+    }
+    final Article? selected = controller.selectedArticle;
+    if (selected == null) {
+      return false;
+    }
+    if (key == LogicalKeyboardKey.keyM) {
+      unawaited(controller.toggleReadState(selected));
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyS) {
+      unawaited(controller.toggleStarred(selected));
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyB) {
+      unawaited(controller.toggleSavedForLater(selected));
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyF) {
+      setState(() {
+        _desktopReaderFocusMode = !_desktopReaderFocusMode;
+      });
+      return true;
+    }
+    return false;
+  }
+
+  bool _isTextInputFocused() {
+    final BuildContext? focusContext =
+        FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) {
+      return false;
+    }
+    return focusContext.widget is EditableText ||
+        focusContext.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool _selectAdjacentDesktopArticle(int delta) {
+    final List<Article> articles = controller.visibleArticles;
+    if (articles.isEmpty) {
+      return false;
+    }
+    final String? currentId = controller.selectedArticleId;
+    final int currentIndex = currentId == null
+        ? -1
+        : articles.indexWhere((Article item) => item.id == currentId);
+    final int nextIndex = currentIndex < 0
+        ? (delta > 0 ? 0 : articles.length - 1)
+        : (currentIndex + delta).clamp(0, articles.length - 1);
+    if (nextIndex == currentIndex) {
+      return false;
+    }
+    final bool openInReaderRoute =
+        controller.settings.desktopWorkspaceMode ==
+            DesktopWorkspaceMode.focusedReader;
+    controller.selectArticle(
+      articles[nextIndex],
+      openInReaderRoute: openInReaderRoute,
+    );
     return true;
+  }
+
+  void _showKeyboardShortcutsDialog() {
+    showFluidDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return const _KeyboardShortcutsDialog();
+      },
+    );
   }
 
   void _handleMobileSearchQueryChanged() {
@@ -1083,39 +1194,101 @@ class _ReaderHomeState extends State<ReaderHome> {
   }
 
   Widget _buildDesktopWorkspace() {
+    final bool focusMode =
+        _desktopReaderFocusMode && controller.selectedArticle != null;
     return Row(
       children: <Widget>[
-        SizedBox(
-          width: 248,
-          child: _WorkspacePane(
-            showTrailingDivider: true,
-            child: SourcePanel(controller: controller, compact: false),
+        ClipRect(
+          child: AnimatedContainer(
+            duration: kFluidMotionDuration,
+            curve: kFluidMotionCurve,
+            width: focusMode ? 0 : 248,
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              minWidth: 248,
+              maxWidth: 248,
+              child: AnimatedOpacity(
+                opacity: focusMode ? 0 : 1,
+                duration: kFluidMotionFastDuration,
+                curve: kFluidMotionCurve,
+                child: IgnorePointer(
+                  ignoring: focusMode,
+                  child: _WorkspacePane(
+                    showTrailingDivider: true,
+                    child: SourcePanel(controller: controller, compact: false),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
-        SizedBox(
-          width: controller.articleListPaneWidth,
-          child: _WorkspacePane(
-            showTrailingDivider: true,
-            child: ArticleListPanel(controller: controller, compact: false),
+        ClipRect(
+          child: AnimatedContainer(
+            duration: _resizingListPane ? Duration.zero : kFluidMotionDuration,
+            curve: kFluidMotionCurve,
+            width: focusMode ? 0 : controller.articleListPaneWidth,
+            child: OverflowBox(
+              alignment: Alignment.topLeft,
+              minWidth: controller.articleListPaneWidth,
+              maxWidth: controller.articleListPaneWidth,
+              child: AnimatedOpacity(
+                opacity: focusMode ? 0 : 1,
+                duration: kFluidMotionFastDuration,
+                curve: kFluidMotionCurve,
+                child: IgnorePointer(
+                  ignoring: focusMode,
+                  child: _WorkspacePane(
+                    showTrailingDivider: true,
+                    child:
+                        ArticleListPanel(controller: controller, compact: false),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragUpdate: (DragUpdateDetails details) {
-            controller.setArticleListPaneWidth(
-              controller.articleListPaneWidth + details.delta.dx,
-            );
-          },
-          child: const SizedBox(
-            width: 10,
-            child: Center(child: _ResizeHandle()),
+        if (!focusMode)
+          MouseRegion(
+            cursor: SystemMouseCursors.resizeColumn,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart: (_) {
+                setState(() {
+                  _resizingListPane = true;
+                });
+              },
+              onHorizontalDragUpdate: (DragUpdateDetails details) {
+                controller.setArticleListPaneWidth(
+                  controller.articleListPaneWidth + details.delta.dx,
+                );
+              },
+              onHorizontalDragEnd: (_) {
+                setState(() {
+                  _resizingListPane = false;
+                });
+              },
+              onHorizontalDragCancel: () {
+                setState(() {
+                  _resizingListPane = false;
+                });
+              },
+              child: const SizedBox(
+                width: 10,
+                child: Center(child: _ResizeHandle()),
+              ),
+            ),
           ),
-        ),
         Expanded(
           child: _WorkspacePane(
             child: ArticleReaderPanel(
               controller: controller,
               compact: false,
+              focusMode: focusMode,
+              onToggleFocusMode: () {
+                setState(() {
+                  _desktopReaderFocusMode = !_desktopReaderFocusMode;
+                });
+              },
             ),
           ),
         ),
@@ -4139,19 +4312,141 @@ class _InlineBanner extends StatelessWidget {
   }
 }
 
-class _ResizeHandle extends StatelessWidget {
+class _ResizeHandle extends StatefulWidget {
   const _ResizeHandle();
+
+  @override
+  State<_ResizeHandle> createState() => _ResizeHandleState();
+}
+
+class _ResizeHandleState extends State<_ResizeHandle> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final ReaderPalette palette = AppTheme.paletteOf(context);
+    final ThemeData theme = Theme.of(context);
 
-    return Container(
-      width: 2,
-      height: 56,
-      decoration: BoxDecoration(
-        color: palette.border,
-        borderRadius: BorderRadius.circular(999),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: kFluidMotionFastDuration,
+        curve: kFluidMotionCurve,
+        width: _hovered ? 3.5 : 2,
+        height: _hovered ? 72 : 56,
+        decoration: BoxDecoration(
+          color: _hovered
+              ? theme.colorScheme.primary.withValues(alpha: 0.45)
+              : palette.border,
+          borderRadius: BorderRadius.circular(999),
+        ),
+      ),
+    );
+  }
+}
+
+class _KeyboardShortcutsDialog extends StatelessWidget {
+  const _KeyboardShortcutsDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final AppStrings strings = context.strings;
+    final bool isMac = defaultTargetPlatform == TargetPlatform.macOS;
+    final List<({String label, String shortcut})> items =
+        <({String label, String shortcut})>[
+      (label: strings.shortcutSearch, shortcut: isMac ? '⌘ K' : 'Ctrl K'),
+      (label: strings.shortcutNextArticle, shortcut: 'J'),
+      (label: strings.shortcutPreviousArticle, shortcut: 'K'),
+      (label: strings.shortcutToggleRead, shortcut: 'M'),
+      (label: strings.shortcutToggleStar, shortcut: 'S'),
+      (label: strings.shortcutToggleReadLater, shortcut: 'B'),
+      (label: strings.shortcutToggleFocus, shortcut: 'F'),
+      (label: strings.shortcutRefresh, shortcut: 'R'),
+      (label: strings.shortcutExitFocus, shortcut: 'Esc'),
+      (label: strings.shortcutHelp, shortcut: '?'),
+    ];
+
+    return Dialog(
+      backgroundColor: palette.panelBackground,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppDimens.radiusLg),
+        side: BorderSide(color: palette.border),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      strings.keyboardShortcutsTitle,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip:
+                        MaterialLocalizations.of(context).closeButtonTooltip,
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: palette.secondaryText,
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Divider(height: 1, color: palette.divider),
+              const SizedBox(height: 10),
+              for (final item in items)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          item.label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: palette.secondaryText,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.panelMutedBackground,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Text(
+                          item.shortcut,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w600,
+                            color: palette.secondaryText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
