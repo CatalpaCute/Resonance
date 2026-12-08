@@ -369,8 +369,8 @@ class LibraryDatabase extends _$LibraryDatabase {
         for (final Article candidate in refresh.articles) {
           if (candidate.sourceId != updatedSource.id) {
             throw StateError(
-              'Refresh article \${candidate.id} belongs to '
-              '\${candidate.sourceId}, not \${updatedSource.id}.',
+              'Refresh article ${candidate.id} belongs to '
+              '${candidate.sourceId}, not ${updatedSource.id}.',
             );
           }
 
@@ -378,7 +378,7 @@ class LibraryDatabase extends _$LibraryDatabase {
           if (existingById != null &&
               existingById.sourceId != candidate.sourceId) {
             throw StateError(
-              'Refresh article ID collision for \${candidate.id}.',
+              'Refresh article ID collision for ${candidate.id}.',
             );
           }
           final Article? existing = existingById ??
