@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../models/article.dart';
+import '../models/auto_refresh.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 
@@ -234,6 +235,205 @@ class LibraryDatabase extends _$LibraryDatabase {
 
   Future<void> saveFeeds(List<FeedSource> feeds) async {
     await transaction(() => _replaceFeeds(feeds));
+  }
+
+  /// Marks refresh attempts without replacing a stale feed snapshot.
+  ///
+  /// The expected settings and per-feed scheduling fields act as a lightweight
+  /// compare-and-set: a foreground edit or another worker that changed the
+  /// schedule wins over this stale candidate.
+  Future<List<FeedSource>> markAutoRefreshAttempts({
+    required List<FeedSource> candidates,
+    required ReaderSettings expectedSettings,
+    required DateTime attemptedAt,
+  }) async {
+    if (candidates.isEmpty) {
+      return <FeedSource>[];
+    }
+
+    return transaction(() async {
+      final ReaderSettings currentSettings = await loadSettings();
+      if (currentSettings.autoRefreshMode != expectedSettings.autoRefreshMode ||
+          currentSettings.globalAutoRefreshIntervalMinutes !=
+              expectedSettings.globalAutoRefreshIntervalMinutes) {
+        return <FeedSource>[];
+      }
+
+      final Map<String, FeedSource> currentById = <String, FeedSource>{
+        for (final FeedSource source in await loadFeeds()) source.id: source,
+      };
+      final List<FeedSource> marked = <FeedSource>[];
+
+      for (final FeedSource candidate in candidates) {
+        final FeedSource? current = currentById[candidate.id];
+        if (current == null ||
+            current.url != candidate.url ||
+            current.enabled != candidate.enabled ||
+            current.autoRefreshEnabled != candidate.autoRefreshEnabled ||
+            current.autoRefreshIntervalMinutes !=
+                candidate.autoRefreshIntervalMinutes ||
+            current.lastFetchedAt != candidate.lastFetchedAt ||
+            current.lastAutoRefreshAttemptAt !=
+                candidate.lastAutoRefreshAttemptAt ||
+            !_isAutoRefreshEligible(currentSettings, current)) {
+          continue;
+        }
+
+        final int updated = await (update(feedSources)
+              ..where((FeedSources table) => table.id.equals(current.id)))
+            .write(
+          FeedSourcesCompanion(
+            lastAutoRefreshAttemptAt: Value<DateTime?>(attemptedAt),
+          ),
+        );
+        if (updated > 0) {
+          marked.add(current.copyWith(lastAutoRefreshAttemptAt: attemptedAt));
+        }
+      }
+
+      return marked;
+    });
+  }
+
+  /// Applies fetched content to the latest database state in one transaction.
+  ///
+  /// Only feeds that still exist, still use the requested URL, and still own
+  /// this refresh attempt are updated. Existing article read/bookmark state is
+  /// retained, and unrelated/deleted rows are never re-created from a snapshot.
+  Future<({
+    List<FeedSource> updatedSources,
+    List<Article> newArticles,
+  })> mergeAutoRefreshResults({
+    required List<({FeedSource source, List<Article> articles})> refreshes,
+    required DateTime fetchedAt,
+  }) async {
+    if (refreshes.isEmpty) {
+      return (
+        updatedSources: <FeedSource>[],
+        newArticles: <Article>[],
+      );
+    }
+
+    return transaction(() async {
+      final ReaderSettings currentSettings = await loadSettings();
+      final Map<String, FeedSource> feedsById = <String, FeedSource>{
+        for (final FeedSource source in await loadFeeds()) source.id: source,
+      };
+      final Map<String, Article> articlesById = <String, Article>{
+        for (final Article article in await loadArticles()) article.id: article,
+      };
+      final Map<String, Map<String, Article>> articlesBySourceAndUrl =
+          <String, Map<String, Article>>{};
+      for (final Article article in articlesById.values) {
+        if (article.url.trim().isNotEmpty) {
+          articlesBySourceAndUrl
+              .putIfAbsent(article.sourceId, () => <String, Article>{})
+              [article.url] = article;
+        }
+      }
+
+      final List<FeedSource> updatedSources = <FeedSource>[];
+      final List<Article> changedArticles = <Article>[];
+      final List<Article> newArticles = <Article>[];
+
+      for (final refresh in refreshes) {
+        final FeedSource attemptedSource = refresh.source;
+        final FeedSource? current = feedsById[attemptedSource.id];
+        if (current == null ||
+            current.url != attemptedSource.url ||
+            current.lastFetchedAt != attemptedSource.lastFetchedAt ||
+            current.lastAutoRefreshAttemptAt !=
+                attemptedSource.lastAutoRefreshAttemptAt ||
+            !_isAutoRefreshEligible(currentSettings, current)) {
+          continue;
+        }
+
+        final FeedSource updatedSource = current.copyWith(
+          title: current.title.trim().isEmpty
+              ? attemptedSource.title
+              : current.title,
+          siteUrl: attemptedSource.siteUrl,
+          iconUrl: attemptedSource.iconUrl,
+          lastFetchedAt: fetchedAt,
+        );
+        await into(feedSources).insertOnConflictUpdate(
+          _feedCompanion(updatedSource),
+        );
+        feedsById[updatedSource.id] = updatedSource;
+        updatedSources.add(updatedSource);
+
+        for (final Article candidate in refresh.articles) {
+          if (candidate.sourceId != updatedSource.id) {
+            throw StateError(
+              'Refresh article \${candidate.id} belongs to '
+              '\${candidate.sourceId}, not \${updatedSource.id}.',
+            );
+          }
+
+          final Article? existingById = articlesById[candidate.id];
+          if (existingById != null &&
+              existingById.sourceId != candidate.sourceId) {
+            throw StateError(
+              'Refresh article ID collision for \${candidate.id}.',
+            );
+          }
+          final Article? existing = existingById ??
+              (candidate.url.trim().isEmpty
+                  ? null
+                  : articlesBySourceAndUrl[candidate.sourceId]
+                      ?[candidate.url]);
+          final Article nextArticle = candidate.copyWith(
+            id: existing?.id ?? candidate.id,
+            readState: existing?.readState ?? ArticleReadState.unread,
+            starred: existing?.starred ?? false,
+            savedForLater: existing?.savedForLater ?? false,
+          );
+
+          articlesById[nextArticle.id] = nextArticle;
+          if (existing == null) {
+            newArticles.add(nextArticle);
+          }
+          changedArticles.add(nextArticle);
+
+          if (nextArticle.url.trim().isNotEmpty) {
+            articlesBySourceAndUrl
+                .putIfAbsent(
+                  nextArticle.sourceId,
+                  () => <String, Article>{},
+                )[nextArticle.url] = nextArticle;
+          }
+        }
+      }
+
+      for (final Article article in changedArticles) {
+        await into(articles).insertOnConflictUpdate(_articleCompanion(article));
+      }
+
+      newArticles.sort(
+        (Article a, Article b) => b.publishedAt.compareTo(a.publishedAt),
+      );
+      return (
+        updatedSources: updatedSources,
+        newArticles: newArticles,
+      );
+    });
+  }
+
+  bool _isAutoRefreshEligible(
+    ReaderSettings settings,
+    FeedSource source,
+  ) {
+    if (!settings.autoRefreshEnabled || !source.enabled) {
+      return false;
+    }
+    switch (settings.autoRefreshMode) {
+      case AutoRefreshMode.allOff:
+        return false;
+      case AutoRefreshMode.partial:
+        return source.autoRefreshEnabled;
+      case AutoRefreshMode.allOn:
+        return true;
+    }
   }
 
   Future<void> saveArticles(List<Article> articles) async {
