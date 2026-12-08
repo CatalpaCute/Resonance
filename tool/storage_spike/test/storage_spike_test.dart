@@ -1,11 +1,18 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:resonance_storage_spike/storage_spike_database.dart';
 
 void main() {
   group('Drift native storage compatibility spike', () {
     late Directory tempDirectory;
+
+    setUpAll(() {
+      // The independent-connection test intentionally opens two database
+      // objects against one file, each with its own SQLite executor.
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    });
 
     setUp(() async {
       tempDirectory =

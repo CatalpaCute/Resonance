@@ -323,7 +323,7 @@ class _ArticleListPanelState extends State<ArticleListPanel> {
                     ),
                     controller: _effectiveScrollController,
                     itemCount: articles.length,
-                    separatorBuilder: (_, __) {
+                    separatorBuilder: (_, _) {
                       if (useLayeredCards) {
                         return SizedBox(
                             height: compactMobileListRoute ? 14 : 10);

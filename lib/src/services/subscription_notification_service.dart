@@ -360,8 +360,8 @@ class SubscriptionNotificationService with WidgetsBindingObserver {
   }) {
     return jsonEncode(<String, String>{
       'type': type.name,
-      if (sourceId != null) 'sourceId': sourceId,
-      if (articleId != null) 'articleId': articleId,
+      ?'sourceId': sourceId,
+      ?'articleId': articleId,
     });
   }
 

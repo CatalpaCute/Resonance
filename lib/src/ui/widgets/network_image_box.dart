@@ -49,7 +49,7 @@ class NetworkImageBox extends StatelessWidget {
       fit: fit,
       cacheWidth: cacheWidth,
       filterQuality: FilterQuality.medium,
-      errorBuilder: (_, __, ___) => _placeholder(),
+      errorBuilder: (_, _, _) => _placeholder(),
       frameBuilder: (
         BuildContext context,
         Widget child,

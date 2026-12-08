@@ -51,7 +51,7 @@ class UserAvatar extends StatelessWidget {
       return Image.file(
         File(path),
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _fallbackContent(context, foreground),
+        errorBuilder: (_, _, _) => _fallbackContent(context, foreground),
       );
     }
     return _fallbackContent(context, foreground);

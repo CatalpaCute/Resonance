@@ -104,7 +104,7 @@ class StorageMetadata extends Table {
   ],
 )
 class LibraryDatabase extends _$LibraryDatabase {
-  LibraryDatabase(DatabaseConnection connection) : super(connection);
+  LibraryDatabase(super.e);
 
   static const String _settingsKey = 'reader_settings';
   static const String _legacyImportKey = 'legacy_json_import_v1';
