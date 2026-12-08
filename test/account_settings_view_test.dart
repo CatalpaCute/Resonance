@@ -142,9 +142,15 @@ void main() {
       final JsonStore reloadedStore = JsonStore(
         documentsDirectoryResolver: () async => documentsDir,
       );
-      final persisted = await reloadedStore.load();
-      expect(
-          persisted.settings.cloudContentMode, CloudContentMode.privateCloud);
+      try {
+        final persisted = await reloadedStore.load();
+        expect(
+          persisted.settings.cloudContentMode,
+          CloudContentMode.privateCloud,
+        );
+      } finally {
+        await reloadedStore.close();
+      }
     });
 
     testWidgets(
