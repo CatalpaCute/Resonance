@@ -2,16 +2,16 @@ name: CI
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, "refactor/**"]
   push:
-    branches: [master]
+    branches: [master, "refactor/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
