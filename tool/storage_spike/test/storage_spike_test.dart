@@ -31,14 +31,14 @@ void main() {
       await first.close();
 
       final StorageSpikeDatabase reopened =
-          StorageSpikeDatabase.openAt(databasePath);
+          StorageSpikeDatabase.openAt(databasePath());
       expect(await reopened.readProbeValues(), <int>[17]);
       await reopened.close();
     });
 
     test('rolls back every statement in a failed transaction', () async {
       final StorageSpikeDatabase database =
-          StorageSpikeDatabase.openAt(databasePath);
+          StorageSpikeDatabase.openAt(databasePath());
 
       await expectLater(
         database.transaction(() async {
@@ -56,14 +56,14 @@ void main() {
     test('coordinates independent connections writing the same database file',
         () async {
       final StorageSpikeDatabase foreground =
-          StorageSpikeDatabase.openAt(databasePath);
+          StorageSpikeDatabase.openAt(databasePath());
 
       // Force the first connection to create the schema before opening the
       // second independent connection against the same file.
       expect(await foreground.readProbeValues(), isEmpty);
 
       final StorageSpikeDatabase background =
-          StorageSpikeDatabase.openAt(databasePath);
+          StorageSpikeDatabase.openAt(databasePath());
       expect(await background.readProbeValues(), isEmpty);
 
       await Future.wait(
