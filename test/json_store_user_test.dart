@@ -196,6 +196,10 @@ class _RenameFailingFile implements File {
       _file.delete(recursive: recursive);
 
   @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) =>
+      _file.open(mode: mode);
+
+  @override
   String get path => _file.path;
 
   @override

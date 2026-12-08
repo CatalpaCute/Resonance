@@ -32,6 +32,9 @@ class LibraryReadException implements Exception {
 }
 
 class JsonStore {
+  static final Map<String, Future<void>> _pendingFileOperations =
+      <String, Future<void>>{};
+
   JsonStore({
     Future<Directory> Function()? documentsDirectoryResolver,
   }) : _documentsDirectoryResolver =
@@ -246,20 +249,35 @@ class JsonStore {
     File file,
     Future<T> Function() action,
   ) async {
-    final File lockFile = File('${file.path}.lock');
-    final RandomAccessFile handle = await lockFile.open(mode: FileMode.append);
+    final String key = file.absolute.path;
+    final Future<void>? previousOperation = _pendingFileOperations[key];
+    final Completer<void> currentOperation = Completer<void>();
+    _pendingFileOperations[key] = currentOperation.future;
     try {
-      await handle.lock(FileLock.exclusive);
-      final File backup = File('${file.path}.bak');
-      if (!await file.exists() && await backup.exists()) {
-        await backup.rename(file.path);
+      if (previousOperation != null) {
+        await previousOperation;
       }
-      return await action();
-    } finally {
+      final File lockFile = File('${file.path}.lock');
+      final RandomAccessFile handle =
+          await lockFile.open(mode: FileMode.append);
       try {
-        await handle.unlock();
+        await handle.lock(FileLock.exclusive);
+        final File backup = File('${file.path}.bak');
+        if (!await file.exists() && await backup.exists()) {
+          await backup.rename(file.path);
+        }
+        return await action();
       } finally {
-        await handle.close();
+        try {
+          await handle.unlock();
+        } finally {
+          await handle.close();
+        }
+      }
+    } finally {
+      currentOperation.complete();
+      if (identical(_pendingFileOperations[key], currentOperation.future)) {
+        _pendingFileOperations.remove(key);
       }
     }
   }
