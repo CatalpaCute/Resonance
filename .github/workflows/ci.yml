@@ -137,7 +137,7 @@ jobs:
         run: |
           $appDir = Join-Path $env:RUNNER_TEMP "resonance_storage_smoke"
           flutter create --platforms=windows --project-name resonance_storage_smoke $appDir
-$packagePath = Join-Path $env:GITHUB_WORKSPACE "tool/storage_spike"
+          $packagePath = Join-Path $env:GITHUB_WORKSPACE "tool/storage_spike"
           @"
           name: resonance_storage_smoke
           publish_to: none
