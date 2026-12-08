@@ -52,6 +52,8 @@ class ReaderController extends ChangeNotifier {
     rssService: _rssService,
   );
 
+  AutoRefreshEngine get autoRefreshEngine => _autoRefreshEngine;
+
   List<FeedSource> _feeds = <FeedSource>[];
   List<Article> _articles = <Article>[];
   List<FeedSource> _readonlyFeeds = const <FeedSource>[];
@@ -1595,16 +1597,14 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _persistAll() async {
-    if (_feedsDirty) {
-      await _store.saveFeeds(_feeds);
+    if (_feedsDirty || _articlesDirty || _settingsDirty) {
+      await _store.saveAll(
+        feeds: _feeds,
+        articles: _articles,
+        settings: _settings,
+      );
       _feedsDirty = false;
-    }
-    if (_articlesDirty) {
-      await _store.saveArticles(_articles);
       _articlesDirty = false;
-    }
-    if (_settingsDirty) {
-      await _store.saveSettings(_settings);
       _settingsDirty = false;
     }
     notifyListeners();
@@ -1764,6 +1764,7 @@ class ReaderController extends ChangeNotifier {
   @override
   void dispose() {
     _cancelContentAutoSync();
+    unawaited(_store.close());
     super.dispose();
   }
 
