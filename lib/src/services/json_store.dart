@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -31,6 +32,9 @@ class LibraryReadException implements Exception {
 }
 
 class JsonStore {
+  static final Map<String, Future<void>> _pendingFileWrites =
+      <String, Future<void>>{};
+
   JsonStore({
     Future<Directory> Function()? documentsDirectoryResolver,
   }) : _documentsDirectoryResolver =
@@ -235,16 +239,28 @@ class JsonStore {
 
   Future<void> _replaceFile(
       File file, Future<File> Function(File) write) async {
-    // Each writer owns its temporary file, on the same filesystem as the target.
-    final Directory staging = await file.parent.createTemp('.write-');
+    final Future<void>? previousWrite = _pendingFileWrites[file.path];
+    final Completer<void> currentWrite = Completer<void>();
+    _pendingFileWrites[file.path] = currentWrite.future;
     try {
-      final File temp = await write(File(_path(staging, 'data')));
-      await temp.rename(file.path);
-    } finally {
+      if (previousWrite != null) {
+        await previousWrite;
+      }
+      final Directory staging = await file.parent.createTemp('.write-');
       try {
-        await staging.delete(recursive: true);
-      } on FileSystemException {
-        // Cleanup must not hide a write failure or invalidate a committed write.
+        final File temp = await write(File(_path(staging, 'data')));
+        await temp.rename(file.path);
+      } finally {
+        try {
+          await staging.delete(recursive: true);
+        } on FileSystemException {
+          // Cleanup must not hide a write failure or invalidate a committed write.
+        }
+      }
+    } finally {
+      currentWrite.complete();
+      if (identical(_pendingFileWrites[file.path], currentWrite.future)) {
+        _pendingFileWrites.remove(file.path);
       }
     }
   }
