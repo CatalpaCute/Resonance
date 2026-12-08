@@ -317,6 +317,7 @@ class AutoRefreshEngine {
 
     final merged = await _store.mergeAutoRefreshResults(
       refreshes: refreshes,
+      expectedSettings: state.settings,
       fetchedAt: DateTime.now(),
     );
 
