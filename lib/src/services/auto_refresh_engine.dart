@@ -315,11 +315,21 @@ class AutoRefreshEngine {
       return (source: source, articles: articles);
     }).toList(growable: false);
 
-    final merged = await _store.mergeAutoRefreshResults(
-      refreshes: refreshes,
-      expectedSettings: state.settings,
-      fetchedAt: DateTime.now(),
-    );
+    late final ({
+      List<FeedSource> updatedSources,
+      List<Article> newArticles,
+    }) merged;
+    try {
+      merged = await _store.mergeAutoRefreshResults(
+        refreshes: refreshes,
+        expectedSettings: state.settings,
+        fetchedAt: DateTime.now(),
+      );
+    } finally {
+      // A failed fetch or failed merge must not leave a stale in-flight token
+      // that blocks a later attempt after the feed's settings have changed.
+      await _store.releaseAutoRefreshAttempts(candidates: attempts);
+    }
 
     final List<AutoRefreshSourceUpdate> sourceUpdates =
         <AutoRefreshSourceUpdate>[];
