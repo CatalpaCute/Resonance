@@ -253,36 +253,11 @@ class AutoRefreshEngine {
       );
     }
 
-    final List<FeedSource> feeds = List<FeedSource>.from(state.feeds);
-    List<Article> articles = List<Article>.from(state.articles);
-    final List<AutoRefreshSourceUpdate> sourceUpdates =
-        <AutoRefreshSourceUpdate>[];
-
-    // 1. Identify valid due feeds and mark attempt timestamps
-    final List<_DueFeedAttempt> attempts = <_DueFeedAttempt>[];
-    for (final FeedSource original in due) {
-      final int index = feeds.indexWhere((FeedSource item) => item.id == original.id);
-      if (index < 0) {
-        continue;
-      }
-      final FeedSource current = feeds[index];
-      if (nextRefreshTimeForSource(
-            settings: state.settings,
-            source: current,
-            now: cursor,
-          ) ==
-          null) {
-        continue;
-      }
-
-      final DateTime attemptAt = DateTime.now();
-      final FeedSource attemptMarked = current.copyWith(
-        lastAutoRefreshAttemptAt: attemptAt,
-      );
-      feeds[index] = attemptMarked;
-      attempts.add(_DueFeedAttempt(index: index, attemptMarked: attemptMarked));
-    }
-
+    final List<FeedSource> attempts = await _store.markAutoRefreshAttempts(
+      candidates: due,
+      expectedSettings: state.settings,
+      attemptedAt: DateTime.now(),
+    );
     if (attempts.isEmpty) {
       return const AutoRefreshRunResult(
         attemptedCount: 0,
@@ -291,215 +266,126 @@ class AutoRefreshEngine {
       );
     }
 
-    // 2. Persist attempt timestamps once before starting I/O
-    await _store.saveFeeds(feeds);
-
-    // 3. Fetch all due feeds concurrently
-    final List<Future<_FeedFetchResult?>> fetchFutures =
-        attempts.map((_DueFeedAttempt attempt) async {
-      try {
-        final ParsedFeedResult parsed =
-            await _rssService.fetchFeed(attempt.attemptMarked.url);
-        return _FeedFetchResult(
-          attempt: attempt,
-          parsedResult: parsed,
-        );
-      } catch (error, stackTrace) {
-        developer.log(
-          'Automatic refresh failed for ${attempt.attemptMarked.url}',
-          name: 'AutoRefreshEngine',
-          error: error,
-          stackTrace: stackTrace,
-        );
-        return null;
-      }
-    }).toList();
-
-    final List<_FeedFetchResult?> fetchResults =
-        await Future.wait(fetchFutures);
-    final List<_FeedFetchResult> successfulResults =
-        fetchResults.whereType<_FeedFetchResult>().toList();
-
-    // 4. Update metadata of successfully fetched feeds
-    final List<FeedSource> updatedSources = <FeedSource>[];
-    final List<List<ParsedArticleDraft>> draftsPerSource =
-        <List<ParsedArticleDraft>>[];
-
-    for (final _FeedFetchResult result in successfulResults) {
-      final FeedSource original = result.attempt.attemptMarked;
-      final ParsedFeedResult parsed = result.parsedResult;
-      final FeedSource refreshedSource = original.copyWith(
-        title: original.title.trim().isEmpty ? parsed.title : original.title,
-        siteUrl: parsed.siteUrl,
-        iconUrl: parsed.iconUrl,
-        lastFetchedAt: DateTime.now(),
-      );
-      feeds[result.attempt.index] = refreshedSource;
-      updatedSources.add(refreshedSource);
-      draftsPerSource.add(parsed.articles);
-    }
-
-    // 5. Bulk merge new articles in a single pass
-    if (updatedSources.isNotEmpty) {
-      final _MergeArticlesResult mergeResult = _mergeArticlesForSources(
-        sources: updatedSources,
-        draftsPerSource: draftsPerSource,
-        currentArticles: articles,
-      );
-      articles = mergeResult.articles;
-
-      // Group new articles by source to build updates
-      final Map<String, List<Article>> newArticlesBySource =
-          <String, List<Article>>{};
-      for (final Article article in mergeResult.newArticles) {
-        newArticlesBySource
-            .putIfAbsent(article.sourceId, () => <Article>[])
-            .add(article);
-      }
-
-      for (final _FeedFetchResult result in successfulResults) {
-        final FeedSource refreshedSource = feeds[result.attempt.index];
-        final List<Article> sourceNewArticles =
-            newArticlesBySource[refreshedSource.id] ?? const <Article>[];
-        if (sourceNewArticles.isNotEmpty) {
-          sourceUpdates.add(
-            AutoRefreshSourceUpdate(
-              sourceId: refreshedSource.id,
-              sourceTitle: refreshedSource.title,
-              notificationEnabled: refreshedSource.notificationEnabled,
-              newArticles: sourceNewArticles
-                  .map(
-                    (Article article) => AutoRefreshNewArticle(
-                      articleId: article.id,
-                      sourceId: article.sourceId,
-                      sourceTitle: refreshedSource.title,
-                      title: article.title,
-                      publishedAt: article.publishedAt,
-                    ),
-                  )
-                  .toList(growable: false),
-            ),
+    // Fetch outside the transaction. The commit phase below re-reads the
+    // latest rows and applies only results that still belong to this attempt.
+    late final ({
+      List<FeedSource> updatedSources,
+      List<Article> newArticles,
+    }) merged;
+    try {
+      final List<Future<_FeedFetchResult?>> fetchFutures =
+          attempts.map((FeedSource source) async {
+        try {
+          final ParsedFeedResult parsed =
+              await _rssService.fetchFeed(source.url);
+          return _FeedFetchResult(source: source, parsedResult: parsed);
+        } catch (error, stackTrace) {
+          developer.log(
+            'Automatic refresh failed for ${source.url}',
+            name: 'AutoRefreshEngine',
+            error: error,
+            stackTrace: stackTrace,
           );
+          return null;
         }
-      }
+      }).toList();
+
+      final List<_FeedFetchResult?> fetchResults =
+          await Future.wait(fetchFutures);
+      final List<_FeedFetchResult> successfulResults =
+          fetchResults.whereType<_FeedFetchResult>().toList();
+
+      final List<
+          ({
+            FeedSource source,
+            String? fetchedTitle,
+            String? fetchedSiteUrl,
+            String? fetchedIconUrl,
+            List<Article> articles,
+          })> refreshes = successfulResults.map((_FeedFetchResult result) {
+        final FeedSource source = result.source;
+        final ParsedFeedResult parsed = result.parsedResult;
+        final List<Article> articles =
+            parsed.articles.map((ParsedArticleDraft draft) {
+          return Article(
+            id: _rssService.stableArticleId(source.id, draft),
+            sourceId: source.id,
+            title: draft.title,
+            author: draft.author,
+            publishedAt: draft.publishedAt,
+            summary: draft.summary,
+            summaryHtml: draft.summaryHtml,
+            content: draft.content,
+            contentHtml: draft.contentHtml,
+            url: draft.url,
+            readState: ArticleReadState.unread,
+            starred: false,
+            savedForLater: false,
+          );
+        }).toList(growable: false);
+        return (
+          source: source,
+          fetchedTitle: parsed.title,
+          fetchedSiteUrl: parsed.siteUrl,
+          fetchedIconUrl: parsed.iconUrl,
+          articles: articles,
+        );
+      }).toList(growable: false);
+
+      merged = await _store.mergeAutoRefreshResults(
+        refreshes: refreshes,
+        expectedSettings: state.settings,
+        fetchedAt: DateTime.now(),
+      );
+    } finally {
+      // A failed fetch or failed merge must not leave a stale in-flight token
+      // that blocks a later attempt after the feed's settings have changed.
+      await _store.releaseAutoRefreshAttempts(candidates: attempts);
     }
 
-    // 6. Save all final state to disk once
-    await _store.replaceLibrary(
-      feeds: feeds,
-      articles: articles,
-    );
+    final List<AutoRefreshSourceUpdate> sourceUpdates =
+        <AutoRefreshSourceUpdate>[];
+    for (final FeedSource source in merged.updatedSources) {
+      final List<Article> sourceNewArticles = merged.newArticles
+          .where((Article article) => article.sourceId == source.id)
+          .toList(growable: false);
+      if (sourceNewArticles.isEmpty) {
+        continue;
+      }
+      sourceUpdates.add(
+        AutoRefreshSourceUpdate(
+          sourceId: source.id,
+          sourceTitle: source.title,
+          notificationEnabled: source.notificationEnabled,
+          newArticles: sourceNewArticles
+              .map(
+                (Article article) => AutoRefreshNewArticle(
+                  articleId: article.id,
+                  sourceId: article.sourceId,
+                  sourceTitle: source.title,
+                  title: article.title,
+                  publishedAt: article.publishedAt,
+                ),
+              )
+              .toList(growable: false),
+        ),
+      );
+    }
 
     return AutoRefreshRunResult(
       attemptedCount: attempts.length,
-      refreshedCount: successfulResults.length,
+      refreshedCount: merged.updatedSources.length,
       sourceUpdates: List<AutoRefreshSourceUpdate>.unmodifiable(sourceUpdates),
     );
   }
-
-  _MergeArticlesResult _mergeArticlesForSources({
-    required List<FeedSource> sources,
-    required List<List<ParsedArticleDraft>> draftsPerSource,
-    required List<Article> currentArticles,
-  }) {
-    final Map<String, Article> currentById = <String, Article>{
-      for (final Article article in currentArticles) article.id: article,
-    };
-    final Map<String, Map<String, Article>> currentBySourceAndUrl =
-        <String, Map<String, Article>>{};
-    for (final Article article in currentArticles) {
-      if (article.url.trim().isNotEmpty) {
-        currentBySourceAndUrl
-            .putIfAbsent(article.sourceId, () => <String, Article>{})
-            [article.url] = article;
-      }
-    }
-
-    final List<Article> newArticles = <Article>[];
-
-    for (int i = 0; i < sources.length; i++) {
-      final FeedSource source = sources[i];
-      final List<ParsedArticleDraft> drafts = draftsPerSource[i];
-      final Map<String, Article> sourceUrlMap =
-          currentBySourceAndUrl[source.id] ?? const <String, Article>{};
-
-      for (final ParsedArticleDraft draft in drafts) {
-        final String draftUrl = draft.url.trim();
-        final String candidateId = _rssService.stableArticleId(source.id, draft);
-        final Article? existing =
-            currentById[candidateId] ?? sourceUrlMap[draftUrl];
-        final String articleId = existing?.id ?? candidateId;
-
-        if (existing != null && existing.id != articleId) {
-          currentById.remove(existing.id);
-        }
-
-        final Article nextArticle = Article(
-          id: articleId,
-          sourceId: source.id,
-          title: draft.title,
-          author: draft.author,
-          publishedAt: draft.publishedAt,
-          summary: draft.summary,
-          summaryHtml: draft.summaryHtml,
-          content: draft.content,
-          contentHtml: draft.contentHtml,
-          url: draft.url,
-          readState: existing?.readState ?? ArticleReadState.unread,
-          starred: existing?.starred ?? false,
-          savedForLater: existing?.savedForLater ?? false,
-        );
-        currentById[articleId] = nextArticle;
-        if (existing == null) {
-          newArticles.add(nextArticle);
-        }
-
-        if (draftUrl.isNotEmpty) {
-          currentBySourceAndUrl
-              .putIfAbsent(source.id, () => <String, Article>{})
-              [draftUrl] = nextArticle;
-        }
-      }
-    }
-
-    final List<Article> merged = currentById.values.toList()
-      ..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt));
-    newArticles
-        .sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt));
-    return _MergeArticlesResult(
-      articles: merged,
-      newArticles: List<Article>.unmodifiable(newArticles),
-    );
-  }
-}
-
-class _DueFeedAttempt {
-  const _DueFeedAttempt({
-    required this.index,
-    required this.attemptMarked,
-  });
-
-  final int index;
-  final FeedSource attemptMarked;
 }
 
 class _FeedFetchResult {
   const _FeedFetchResult({
-    required this.attempt,
+    required this.source,
     required this.parsedResult,
   });
 
-  final _DueFeedAttempt attempt;
+  final FeedSource source;
   final ParsedFeedResult parsedResult;
-}
-
-
-class _MergeArticlesResult {
-  const _MergeArticlesResult({
-    required this.articles,
-    required this.newArticles,
-  });
-
-  final List<Article> articles;
-  final List<Article> newArticles;
 }

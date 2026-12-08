@@ -58,6 +58,49 @@ class JsonStore {
     await (await _database()).saveFeeds(feeds);
   }
 
+  Future<List<FeedSource>> markAutoRefreshAttempts({
+    required List<FeedSource> candidates,
+    required ReaderSettings expectedSettings,
+    required DateTime attemptedAt,
+  }) async {
+    return (await _database()).markAutoRefreshAttempts(
+      candidates: candidates,
+      expectedSettings: expectedSettings,
+      attemptedAt: attemptedAt,
+    );
+  }
+
+  Future<void> releaseAutoRefreshAttempts({
+    required List<FeedSource> candidates,
+  }) async {
+    await (await _database()).releaseAutoRefreshAttempts(
+      candidates: candidates,
+    );
+  }
+
+  Future<({
+    List<FeedSource> updatedSources,
+    List<Article> newArticles,
+  })> mergeAutoRefreshResults({
+    required List<
+            ({
+              FeedSource source,
+              String? fetchedTitle,
+              String? fetchedSiteUrl,
+              String? fetchedIconUrl,
+              List<Article> articles,
+            })>
+        refreshes,
+    required ReaderSettings expectedSettings,
+    required DateTime fetchedAt,
+  }) async {
+    return (await _database()).mergeAutoRefreshResults(
+      refreshes: refreshes,
+      expectedSettings: expectedSettings,
+      fetchedAt: fetchedAt,
+    );
+  }
+
   Future<void> saveArticles(List<Article> articles) async {
     await (await _database()).saveArticles(articles);
   }
