@@ -109,6 +109,7 @@ class LibraryDatabase extends _$LibraryDatabase {
 
   static const String _settingsKey = 'reader_settings';
   static const String _legacyImportKey = 'legacy_json_import_v1';
+  static const String _autoRefreshAttemptPrefix = 'auto_refresh_attempt:';
 
   static LibraryDatabase openAt(String databasePath) {
     return LibraryDatabase(
@@ -291,6 +292,12 @@ class LibraryDatabase extends _$LibraryDatabase {
           ),
         );
         if (updated > 0) {
+          await into(storageMetadata).insertOnConflictUpdate(
+            StorageMetadataCompanion.insert(
+              key: '$_autoRefreshAttemptPrefix${current.id}',
+              value: attemptedAt.toUtc().toIso8601String(),
+            ),
+          );
           marked.add(current.copyWith(lastAutoRefreshAttemptAt: attemptedAt));
         }
       }
@@ -342,22 +349,42 @@ class LibraryDatabase extends _$LibraryDatabase {
 
       for (final refresh in refreshes) {
         final FeedSource attemptedSource = refresh.source;
+        final String attemptKey =
+            '$_autoRefreshAttemptPrefix${attemptedSource.id}';
+        final String? expectedAttemptToken =
+            attemptedSource.lastAutoRefreshAttemptAt?.toUtc().toIso8601String();
+        final marker = await (select(storageMetadata)
+              ..where((StorageMetadata table) => table.key.equals(attemptKey)))
+            .getSingleOrNull();
+        if (marker == null || marker.value != expectedAttemptToken) {
+          continue;
+        }
+
         final FeedSource? current = feedsById[attemptedSource.id];
         if (current == null ||
             current.url != attemptedSource.url ||
             current.lastFetchedAt != attemptedSource.lastFetchedAt ||
-            current.lastAutoRefreshAttemptAt !=
-                attemptedSource.lastAutoRefreshAttemptAt ||
             !_isAutoRefreshEligible(currentSettings, current)) {
+          await (delete(storageMetadata)
+                ..where((StorageMetadata table) => table.key.equals(attemptKey)))
+              .go();
           continue;
         }
 
+        final DateTime? currentAttemptAt = current.lastAutoRefreshAttemptAt;
+        final DateTime? attemptedAt = attemptedSource.lastAutoRefreshAttemptAt;
+        final DateTime? latestAttemptAt = currentAttemptAt != null &&
+                (attemptedAt == null ||
+                    currentAttemptAt.isAfter(attemptedAt))
+            ? currentAttemptAt
+            : attemptedAt;
         final FeedSource updatedSource = current.copyWith(
           title: current.title.trim().isEmpty
               ? attemptedSource.title
               : current.title,
           siteUrl: attemptedSource.siteUrl,
           iconUrl: attemptedSource.iconUrl,
+          lastAutoRefreshAttemptAt: latestAttemptAt,
           lastFetchedAt: fetchedAt,
         );
         await into(feedSources).insertOnConflictUpdate(
@@ -407,6 +434,9 @@ class LibraryDatabase extends _$LibraryDatabase {
                 )[nextArticle.url] = nextArticle;
           }
         }
+        await (delete(storageMetadata)
+              ..where((StorageMetadata table) => table.key.equals(attemptKey)))
+            .go();
       }
 
       for (final Article article in changedArticles) {
