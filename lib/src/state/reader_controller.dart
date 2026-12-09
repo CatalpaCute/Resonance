@@ -997,6 +997,9 @@ class ReaderController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<List<FeedDiscoveryCandidate>> discoverFeeds(String url) =>
+      _rssService.discoverFeeds(url);
+
   Future<int> importOpmlEntries(List<OpmlEntry> entries) async {
     if (_isBusy || !_isReady || entries.isEmpty) {
       return 0;
@@ -1197,8 +1200,10 @@ class ReaderController extends ChangeNotifier {
         notifyListeners();
 
         try {
-          final List<Future<_ControllerFeedFetchResult?>> fetchFutures =
-              candidates.map((FeedSource source) async {
+          final List<String> failures = <String>[];
+          final List<_ControllerFeedFetchResult?> fetchResults =
+              await RssService.mapBounded<FeedSource, _ControllerFeedFetchResult?>(
+            candidates, (FeedSource source) async {
             try {
               final ParsedFeedResult parsed =
                   await _rssService.fetchFeed(source.url);
@@ -1207,15 +1212,13 @@ class ReaderController extends ChangeNotifier {
                 parsedResult: parsed,
               );
             } catch (error) {
+              failures.add('${source.title}: $error');
               return null;
             } finally {
               _refreshingFeedIds.remove(source.id);
               notifyListeners();
             }
-          }).toList();
-
-          final List<_ControllerFeedFetchResult?> fetchResults =
-              await Future.wait(fetchFutures);
+          });
           final List<_ControllerFeedFetchResult> successfulResults =
               fetchResults.whereType<_ControllerFeedFetchResult>().toList();
           int refreshedCount = 0;
@@ -1247,6 +1250,9 @@ class ReaderController extends ChangeNotifier {
             }
           }
           _statusMessage = _strings.refreshedAllFeeds(refreshedCount);
+          if (failures.isNotEmpty) {
+            _errorMessage = failures.take(5).join('\n');
+          }
         } finally {
           for (final FeedSource source in candidates) {
             _refreshingFeedIds.remove(source.id);

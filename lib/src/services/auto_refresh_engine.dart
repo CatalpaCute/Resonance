@@ -273,8 +273,9 @@ class AutoRefreshEngine {
       List<Article> newArticles,
     }) merged;
     try {
-      final List<Future<_FeedFetchResult?>> fetchFutures =
-          attempts.map((FeedSource source) async {
+      final List<_FeedFetchResult?> fetchResults =
+          await RssService.mapBounded<FeedSource, _FeedFetchResult?>(
+        attempts, (FeedSource source) async {
         try {
           final ParsedFeedResult parsed =
               await _rssService.fetchFeed(source.url);
@@ -288,10 +289,7 @@ class AutoRefreshEngine {
           );
           return null;
         }
-      }).toList();
-
-      final List<_FeedFetchResult?> fetchResults =
-          await Future.wait(fetchFutures);
+      });
       final List<_FeedFetchResult> successfulResults =
           fetchResults.whereType<_FeedFetchResult>().toList();
 

@@ -10,6 +10,7 @@ import '../../models/feed_source.dart';
 import '../../models/reader_settings.dart';
 import '../../services/subscription_notification_service.dart';
 import '../../services/opml_service.dart';
+import '../../services/rss_service.dart';
 import '../../state/reader_controller.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/auto_refresh_interval_picker.dart';
@@ -51,10 +52,55 @@ class _AddSourceViewState extends State<AddSourceView> {
   }
 
   bool _opmlBusy = false;
+  bool _discovering = false;
 
   void _opmlMessage(String message) {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _discover() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    setState(() => _discovering = true);
+    try {
+      final List<FeedDiscoveryCandidate> found =
+          await widget.controller.discoverFeeds(_urlController.text);
+      if (!mounted) {
+        return;
+      }
+      final AppStrings strings = context.strings;
+      if (found.isEmpty) {
+        _opmlMessage(strings.noFeedsDiscovered);
+        return;
+      }
+      final FeedDiscoveryCandidate? selected = await showDialog<FeedDiscoveryCandidate>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: Text(strings.discoverFeeds),
+          children: found.map((candidate) => SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, candidate),
+            child: ListTile(
+              title: Text(candidate.title),
+              subtitle: Text(candidate.url),
+            ),
+          )).toList(),
+        ),
+      );
+      if (selected != null && mounted) {
+        _urlController.text = selected.url;
+        if (_titleController.text.trim().isEmpty && selected.title != selected.url) {
+          _titleController.text = selected.title;
+        }
+      }
+    } on Object catch (error) {
+      _opmlMessage(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _discovering = false);
+      }
     }
   }
 
@@ -272,6 +318,15 @@ class _AddSourceViewState extends State<AddSourceView> {
                           ),
                         ),
                         SizedBox(height: compact ? 16 : 18),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: _discovering || widget.controller.isBusy ? null : _discover,
+                            icon: const Icon(Icons.rss_feed),
+                            label: Text(_discovering ? strings.discoveringFeeds : strings.discoverFeeds),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
                         Align(
                           alignment: Alignment.centerLeft,
                           child: FilledButton.icon(

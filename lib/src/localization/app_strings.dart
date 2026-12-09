@@ -80,6 +80,9 @@ class AppStrings {
     }
   }
 
+  String get discoverFeeds => _text(zhCn: '发现网站订阅', zhHant: '尋找網站訂閱', en: 'Discover website feeds');
+  String get discoveringFeeds => _text(zhCn: '正在发现订阅…', zhHant: '正在尋找訂閱…', en: 'Discovering feeds…');
+  String get noFeedsDiscovered => _text(zhCn: '未发现 RSS / Atom 订阅', zhHant: '未找到 RSS / Atom 訂閱', en: 'No RSS / Atom feeds found');
   String get opmlImport => _text(zhCn: '导入 OPML', zhHant: '匯入 OPML', en: 'Import OPML');
   String get opmlExport => _text(zhCn: '导出 OPML', zhHant: '匯出 OPML', en: 'Export OPML');
   String get opmlPreview => _text(zhCn: '选择要导入的订阅', zhHant: '選擇要匯入的訂閱', en: 'Choose subscriptions to import');
