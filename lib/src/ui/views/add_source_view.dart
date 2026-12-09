@@ -1,10 +1,15 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 import '../../localization/app_strings.dart';
 import '../../models/feed_source.dart';
 import '../../models/reader_settings.dart';
 import '../../services/subscription_notification_service.dart';
+import '../../services/opml_service.dart';
 import '../../state/reader_controller.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/auto_refresh_interval_picker.dart';
@@ -43,6 +48,138 @@ class _AddSourceViewState extends State<AddSourceView> {
     _urlController.dispose();
     _titleController.dispose();
     super.dispose();
+  }
+
+  bool _opmlBusy = false;
+
+  void _opmlMessage(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _importOpml() async {
+    setState(() => _opmlBusy = true);
+    try {
+      final XFile? file = await openFile(acceptedTypeGroups: <XTypeGroup>[
+        const XTypeGroup(label: 'OPML', extensions: <String>['opml', 'xml'],
+            mimeTypes: <String>['text/xml', 'application/xml', 'text/x-opml']),
+      ]);
+      if (file == null || !mounted) {
+        return;
+      }
+      if (await file.length() > OpmlService.maxBytes) {
+        throw const FormatException('OPML file exceeds 5 MiB.');
+      }
+      final Set<String> existing = <String>{};
+      for (final FeedSource feed in widget.controller.feeds) {
+        try {
+          existing.add(OpmlService.normalizeUrl(feed.url));
+        } on FormatException {
+          existing.add(feed.url);
+        }
+      }
+      final List<OpmlEntry> entries = OpmlService().parse(await file.readAsBytes())
+          .where((entry) => !existing.contains(entry.url)).toList();
+      if (!mounted) {
+        return;
+      }
+      final AppStrings strings = context.strings;
+      if (entries.isEmpty) {
+        _opmlMessage(strings.opmlEmpty);
+        return;
+      }
+      final Set<OpmlEntry> selected = entries.toSet();
+      final List<OpmlEntry>? confirmed = await showDialog<List<OpmlEntry>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: Text(strings.opmlPreview),
+            content: SizedBox(
+              width: 520,
+              height: 360,
+              child: Column(children: <Widget>[
+                Row(children: <Widget>[
+                  TextButton(onPressed: () => setDialogState(() => selected.addAll(entries)),
+                      child: Text(strings.opmlSelectAll)),
+                  TextButton(onPressed: () => setDialogState(selected.clear),
+                      child: Text(strings.opmlClearSelection)),
+                ]),
+                Expanded(child: ListView.builder(
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final OpmlEntry entry = entries[index];
+                    return CheckboxListTile(
+                      value: selected.contains(entry),
+                      title: Text(entry.title),
+                      subtitle: Text(<String>[...entry.groups, entry.url].join(' / ')),
+                      onChanged: (value) => setDialogState(() {
+                        if (value == true) {
+                          selected.add(entry);
+                        } else {
+                          selected.remove(entry);
+                        }
+                      }),
+                    );
+                  },
+                )),
+              ]),
+            ),
+            actions: <Widget>[
+              TextButton(onPressed: () => Navigator.pop(dialogContext),
+                  child: Text(MaterialLocalizations.of(context).cancelButtonLabel)),
+              FilledButton(
+                onPressed: selected.isEmpty ? null : () => Navigator.pop(
+                    dialogContext, entries.where(selected.contains).toList()),
+                child: Text('${strings.opmlImport} (${selected.length})'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != null && mounted) {
+        final int count = await widget.controller.importOpmlEntries(confirmed);
+        _opmlMessage(widget.controller.errorMessage ?? strings.opmlImported(count));
+      }
+    } on Object catch (error) {
+      _opmlMessage(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _opmlBusy = false);
+      }
+    }
+  }
+
+  Future<void> _exportOpml() async {
+    setState(() => _opmlBusy = true);
+    try {
+      final String xml = await widget.controller.exportOpml();
+      if (!mounted) {
+        return;
+      }
+      final AppStrings strings = context.strings;
+      if (kIsWeb || defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS) {
+        // file_selector does not expose a save dialog on these targets.
+        await Clipboard.setData(ClipboardData(text: xml));
+        _opmlMessage(strings.opmlCopied);
+      } else {
+        final FileSaveLocation? location = await getSaveLocation(
+          suggestedName: 'resonance-subscriptions.opml',
+        );
+        if (location != null) {
+          await XFile.fromData(utf8.encode(xml), mimeType: 'text/x-opml')
+              .saveTo(location.path);
+          _opmlMessage(strings.opmlSaved);
+        }
+      }
+    } on Object catch (error) {
+      _opmlMessage(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _opmlBusy = false);
+      }
+    }
   }
 
   @override
@@ -95,6 +232,19 @@ class _AddSourceViewState extends State<AddSourceView> {
                     strings.addSourceTitle,
                     style: theme.textTheme.titleMedium,
                   ),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                    OutlinedButton.icon(
+                      onPressed: _opmlBusy || widget.controller.isBusy ? null : _importOpml,
+                      icon: const Icon(Icons.file_open_outlined),
+                      label: Text(strings.opmlImport),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _opmlBusy || widget.controller.isBusy ? null : _exportOpml,
+                      icon: const Icon(Icons.file_download_outlined),
+                      label: Text(strings.opmlExport),
+                    ),
+                  ]),
                   const SizedBox(height: 10),
                   Form(
                     key: _formKey,

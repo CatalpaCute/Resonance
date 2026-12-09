@@ -21,6 +21,7 @@ import '../services/json_store.dart';
 import '../services/official_cloud_service.dart';
 import '../services/private_webdav_service.dart';
 import '../services/rss_service.dart';
+import '../services/opml_service.dart';
 
 class _SourceStats {
   const _SourceStats({
@@ -994,6 +995,40 @@ class ReaderController extends ChangeNotifier {
   void setArticleListPaneWidth(double width) {
     _articleListPaneWidth = width.clamp(280, 520);
     notifyListeners();
+  }
+
+  Future<int> importOpmlEntries(List<OpmlEntry> entries) async {
+    if (_isBusy || !_isReady || entries.isEmpty) {
+      return 0;
+    }
+    int imported = 0;
+    await _runBusy(_strings.opmlImport, () async {
+      final List<FeedSource> candidates = <FeedSource>[
+        for (int i = 0; i < entries.length; i++)
+          FeedSource(
+            id: '${_makeId('feed')}_$i',
+            title: entries[i].title,
+            url: entries[i].url,
+            siteUrl: entries[i].siteUrl,
+            folderId: entries[i].folderId,
+            enabled: true,
+            autoRefreshEnabled: false,
+            notificationEnabled: false,
+            autoRefreshIntervalMinutes: kDefaultAutoRefreshIntervalMinutes,
+          ),
+      ];
+      imported = await _store.importSubscriptions(candidates);
+      await reloadPersistedState();
+      if (imported > 0) {
+        _markContentChangedForAutoSync();
+      }
+      _statusMessage = _strings.opmlImported(imported);
+    });
+    return imported;
+  }
+
+  Future<String> exportOpml() async {
+    return OpmlService().encode((await _store.load()).feeds);
   }
 
   Future<void> addFeed({

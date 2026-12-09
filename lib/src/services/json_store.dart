@@ -54,6 +54,10 @@ class JsonStore {
     );
   }
 
+  Future<int> importSubscriptions(List<FeedSource> candidates) async {
+    return (await _database()).importSubscriptions(candidates);
+  }
+
   Future<void> saveFeeds(List<FeedSource> feeds) async {
     await (await _database()).saveFeeds(feeds);
   }

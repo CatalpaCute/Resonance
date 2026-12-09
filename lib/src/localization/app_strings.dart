@@ -80,6 +80,16 @@ class AppStrings {
     }
   }
 
+  String get opmlImport => _text(zhCn: '导入 OPML', zhHant: '匯入 OPML', en: 'Import OPML');
+  String get opmlExport => _text(zhCn: '导出 OPML', zhHant: '匯出 OPML', en: 'Export OPML');
+  String get opmlPreview => _text(zhCn: '选择要导入的订阅', zhHant: '選擇要匯入的訂閱', en: 'Choose subscriptions to import');
+  String get opmlEmpty => _text(zhCn: '没有新的订阅', zhHant: '沒有新的訂閱', en: 'No new subscriptions');
+  String get opmlCopied => _text(zhCn: 'OPML 已复制到剪贴板', zhHant: 'OPML 已複製到剪貼簿', en: 'OPML copied to clipboard');
+  String get opmlSaved => _text(zhCn: 'OPML 已导出', zhHant: 'OPML 已匯出', en: 'OPML exported');
+  String opmlImported(int count) => _text(zhCn: '已导入 $count 个订阅', zhHant: '已匯入 $count 個訂閱', en: 'Imported $count subscriptions');
+  String get opmlSelectAll => _text(zhCn: '全选', zhHant: '全選', en: 'Select all');
+  String get opmlClearSelection => _text(zhCn: '取消全选', zhHant: '取消全選', en: 'Clear selection');
+
   String get appName => _text(
         zhCn: AppBrand.nameZhCn,
         zhHant: AppBrand.nameZhHant,

@@ -7,6 +7,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import '../models/article.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
+import '../services/opml_service.dart';
 
 part 'library_database.g.dart';
 
@@ -235,6 +236,29 @@ class LibraryDatabase extends _$LibraryDatabase {
           value: DateTime.now().toUtc().toIso8601String(),
         ),
       );
+    });
+  }
+
+  /// Append selected subscriptions without replacing articles or existing feeds.
+  Future<int> importSubscriptions(List<FeedSource> candidates) {
+    return transaction(() async {
+      final Set<String> urls = <String>{};
+      for (final FeedSource existing in await loadFeeds()) {
+        try {
+          urls.add(OpmlService.normalizeUrl(existing.url));
+        } on FormatException {
+          urls.add(existing.url);
+        }
+      }
+      int imported = 0;
+      for (final FeedSource candidate in candidates) {
+        if (!urls.add(OpmlService.normalizeUrl(candidate.url))) {
+          continue;
+        }
+        await into(feedSources).insert(_feedCompanion(candidate));
+        imported++;
+      }
+      return imported;
     });
   }
 
