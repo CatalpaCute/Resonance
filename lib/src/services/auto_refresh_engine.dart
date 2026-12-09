@@ -311,6 +311,8 @@ class AutoRefreshEngine {
             title: draft.title,
             author: draft.author,
             publishedAt: draft.publishedAt,
+            entryIdentity: draft.entryIdentity,
+            publishedAtEstimated: draft.publishedAtEstimated,
             summary: draft.summary,
             summaryHtml: draft.summaryHtml,
             content: draft.content,

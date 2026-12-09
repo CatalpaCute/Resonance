@@ -11,6 +11,7 @@ import '../localization/app_language.dart';
 import '../localization/app_strings.dart';
 import '../models/app_route.dart';
 import '../models/article.dart';
+import '../models/article_identity.dart';
 import '../models/auto_refresh.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
@@ -1581,6 +1582,8 @@ class ReaderController extends ChangeNotifier {
         title: draft.title,
         author: draft.author,
         publishedAt: draft.publishedAt,
+        entryIdentity: draft.entryIdentity,
+        publishedAtEstimated: draft.publishedAtEstimated,
         summary: draft.summary,
         summaryHtml: draft.summaryHtml,
         content: draft.content,
@@ -1614,61 +1617,31 @@ class ReaderController extends ChangeNotifier {
     List<FeedSource> sources,
     List<List<ParsedArticleDraft>> draftsPerSource,
   ) {
-    final Map<String, Article> currentById = <String, Article>{
-      for (final Article article in _articles) article.id: article,
-    };
-    final Map<String, Map<String, Article>> currentBySourceAndUrl =
-        <String, Map<String, Article>>{};
-    for (final Article article in _articles) {
-      if (article.url.trim().isNotEmpty) {
-        currentBySourceAndUrl.putIfAbsent(
-            article.sourceId, () => <String, Article>{})[article.url] = article;
-      }
-    }
-
+    final ArticleIdentityIndex index = ArticleIdentityIndex(_articles);
     for (int i = 0; i < sources.length; i++) {
       final FeedSource source = sources[i];
-      final List<ParsedArticleDraft> drafts = draftsPerSource[i];
-      final Map<String, Article> sourceUrlMap =
-          currentBySourceAndUrl[source.id] ?? const <String, Article>{};
-
-      for (final ParsedArticleDraft draft in drafts) {
-        final String draftUrl = draft.url.trim();
-        final String candidateId =
-            _rssService.stableArticleId(source.id, draft);
-        final Article? existing =
-            currentById[candidateId] ?? sourceUrlMap[draftUrl];
-        final String articleId = existing?.id ?? candidateId;
-
-        if (existing != null && existing.id != articleId) {
-          currentById.remove(existing.id);
-        }
-
-        final Article nextArticle = Article(
-          id: articleId,
+      for (final ParsedArticleDraft draft in draftsPerSource[i]) {
+        final Article candidate = Article(
+          id: _rssService.stableArticleId(source.id, draft),
           sourceId: source.id,
           title: draft.title,
           author: draft.author,
           publishedAt: draft.publishedAt,
+          entryIdentity: draft.entryIdentity,
+          publishedAtEstimated: draft.publishedAtEstimated,
           summary: draft.summary,
           summaryHtml: draft.summaryHtml,
           content: draft.content,
           contentHtml: draft.contentHtml,
           url: draft.url,
-          readState: existing?.readState ?? ArticleReadState.unread,
-          starred: existing?.starred ?? false,
-          savedForLater: existing?.savedForLater ?? false,
+          readState: ArticleReadState.unread,
+          starred: false,
+          savedForLater: false,
         );
-        currentById[articleId] = nextArticle;
-
-        if (draftUrl.isNotEmpty) {
-          currentBySourceAndUrl.putIfAbsent(
-              source.id, () => <String, Article>{})[draftUrl] = nextArticle;
-        }
+        index.put(ArticleIdentityIndex.merge(candidate, index.match(candidate)));
       }
     }
-
-    _setArticles(currentById.values.toList()
+    _setArticles(index.byId.values.toList()
       ..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt)));
   }
 

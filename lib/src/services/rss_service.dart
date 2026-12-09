@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
@@ -13,6 +14,8 @@ class ParsedArticleDraft {
     required this.title,
     required this.url,
     required this.publishedAt,
+    this.entryIdentity,
+    this.publishedAtEstimated = false,
     this.author,
     this.summary,
     this.summaryHtml,
@@ -23,6 +26,8 @@ class ParsedArticleDraft {
   final String title;
   final String url;
   final DateTime publishedAt;
+  final String? entryIdentity;
+  final bool publishedAtEstimated;
   final String? author;
   final String? summary;
   final String? summaryHtml;
@@ -752,33 +757,37 @@ class RssService {
     XmlElement item, {
     required String sourceUrl,
   }) {
+    final String? guid = _textOf(item, <String>{'guid'})?.trim();
     final String? link = _textOf(item, <String>{'link'}) ?? _guidLink(item);
-    if (link == null || link.trim().isEmpty) {
-      return null;
-    }
-
-    final String resolvedUrl = _resolveUrl(sourceUrl, link);
+    final String resolvedUrl = link == null || link.trim().isEmpty
+        ? '' : _resolveUrl(sourceUrl, link);
+    final String baseUrl = resolvedUrl.isEmpty ? sourceUrl : resolvedUrl;
     final String title = (_textOf(item, <String>{'title'}) ?? '未命名文章').trim();
     final String? summaryHtml = _sanitizeHtmlFragment(
       _textOf(item, <String>{'description'}),
-      baseUrl: resolvedUrl,
+      baseUrl: baseUrl,
     );
     final String? contentHtml = _sanitizeHtmlFragment(
       _textOf(item, <String>{'encoded', 'content'}),
-      baseUrl: resolvedUrl,
+      baseUrl: baseUrl,
     );
     final String? summary = _extractReadableText(summaryHtml);
     final String? content = _extractReadableText(contentHtml);
     final String? author = _textOf(item, <String>{'author', 'creator'});
-    final DateTime publishedAt = _parseDate(
+    final DateTime? publishedAt = _parseDate(
           _textOf(item, <String>{'pubDate', 'published', 'updated'}),
-        ) ??
-        DateTime.now();
+        );
 
+    if (resolvedUrl.isEmpty && (guid == null || guid.isEmpty) &&
+        title.isEmpty && (summary?.isEmpty ?? true) && (content?.isEmpty ?? true)) {
+      return null;
+    }
     return ParsedArticleDraft(
       title: title.isEmpty ? '未命名文章' : title,
       url: resolvedUrl,
-      publishedAt: publishedAt,
+      publishedAt: publishedAt ?? DateTime.now().toUtc(),
+      publishedAtEstimated: publishedAt == null,
+      entryIdentity: guid == null || guid.isEmpty ? null : 'publisher:$guid',
       author: author?.trim().isEmpty ?? true ? null : author?.trim(),
       summary: summary,
       summaryHtml: summaryHtml,
@@ -791,35 +800,39 @@ class RssService {
     XmlElement entry, {
     required String sourceUrl,
   }) {
+    final String? guid = _textOf(entry, <String>{'id'})?.trim();
     final String? link = _atomEntryUrl(entry);
-    if (link == null || link.trim().isEmpty) {
-      return null;
-    }
-
-    final String resolvedUrl = _resolveUrl(sourceUrl, link);
+    final String resolvedUrl = link == null || link.trim().isEmpty
+        ? '' : _resolveUrl(sourceUrl, link);
+    final String baseUrl = resolvedUrl.isEmpty ? sourceUrl : resolvedUrl;
     final String title = (_textOf(entry, <String>{'title'}) ?? '未命名文章').trim();
     final String? summaryHtml = _sanitizeHtmlFragment(
       _textOf(entry, <String>{'summary'}),
-      baseUrl: resolvedUrl,
+      baseUrl: baseUrl,
     );
     final String? contentHtml = _sanitizeHtmlFragment(
       _textOf(entry, <String>{'content'}),
-      baseUrl: resolvedUrl,
+      baseUrl: baseUrl,
     );
     final String? summary = _extractReadableText(summaryHtml);
     final String? content = _extractReadableText(contentHtml);
     final XmlElement? authorElement = _firstChild(entry, <String>{'author'});
     final String? author =
         authorElement == null ? null : _textOf(authorElement, <String>{'name'});
-    final DateTime publishedAt = _parseDate(
+    final DateTime? publishedAt = _parseDate(
           _textOf(entry, <String>{'updated', 'published'}),
-        ) ??
-        DateTime.now();
+        );
 
+    if (resolvedUrl.isEmpty && (guid == null || guid.isEmpty) &&
+        title.isEmpty && (summary?.isEmpty ?? true) && (content?.isEmpty ?? true)) {
+      return null;
+    }
     return ParsedArticleDraft(
       title: title.isEmpty ? '未命名文章' : title,
       url: resolvedUrl,
-      publishedAt: publishedAt,
+      publishedAt: publishedAt ?? DateTime.now().toUtc(),
+      publishedAtEstimated: publishedAt == null,
+      entryIdentity: guid == null || guid.isEmpty ? null : 'publisher:$guid',
       author: author?.trim().isEmpty ?? true ? null : author?.trim(),
       summary: summary,
       summaryHtml: summaryHtml,
@@ -1282,18 +1295,23 @@ class RssService {
   }
 
   String stableArticleId(String sourceId, ParsedArticleDraft article) {
-    final String rawKey = article.url.trim().isNotEmpty
-        ? '$sourceId::${article.url}'
-        : '$sourceId::${article.title}::${article.publishedAt.toIso8601String()}';
-    return '${sourceId}_${_hash(rawKey)}';
-  }
-
-  int _hash(String input) {
-    int hash = 2166136261;
-    for (final int unit in input.codeUnits) {
-      hash ^= unit;
-      hash = (hash * 16777619) & 0x7fffffff;
-    }
-    return hash;
+    final String? identity = article.entryIdentity;
+    final Uri? uri = Uri.tryParse(article.url.trim());
+    final String url = uri != null && uri.hasAuthority
+        ? uri.replace(
+            scheme: uri.scheme.toLowerCase(), host: uri.host.toLowerCase(),
+            path: uri.path.isEmpty ? '/' : uri.path,
+          ).toString()
+        : article.url.trim();
+    final List<Object?> key = <Object?>[
+      sourceId,
+      if (identity != null) ...<Object?>['publisher', identity]
+      else if (url.isNotEmpty) ...<Object?>['url', url]
+      else ...<Object?>[
+        'content', article.title, article.author, article.summary, article.content,
+        if (!article.publishedAtEstimated) article.publishedAt.toUtc().toIso8601String(),
+      ],
+    ];
+    return '${sourceId}_${sha256.convert(utf8.encode(jsonEncode(key)))}';
   }
 }

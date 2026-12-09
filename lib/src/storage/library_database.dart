@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../models/article.dart';
+import '../models/article_identity.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 import '../services/opml_service.dart';
@@ -52,6 +53,10 @@ class Articles extends Table {
   TextColumn get author => text().nullable()();
 
   DateTimeColumn get publishedAt => dateTime()();
+
+  TextColumn get entryIdentity => text().nullable()();
+
+  BoolColumn get publishedAtEstimated => boolean().withDefault(const Constant(false))();
 
   TextColumn get summary => text().nullable()();
 
@@ -129,10 +134,16 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (Migrator migrator, int from, int to) async {
+          if (from < 2) {
+            await migrator.addColumn(articles, articles.entryIdentity);
+            await migrator.addColumn(articles, articles.publishedAtEstimated);
+          }
+        },
         onCreate: (Migrator migrator) async {
           await migrator.createAll();
           await customStatement(
@@ -421,20 +432,8 @@ class LibraryDatabase extends _$LibraryDatabase {
                       table.id.isIn(candidateArticleIds),
             ))
           .get();
-      final Map<String, Article> articlesById = <String, Article>{
-        for (final ArticleRow row in existingRows)
-          row.id: _articleFromRow(row),
-      };
-      final Map<String, Map<String, Article>> articlesBySourceAndUrl =
-          <String, Map<String, Article>>{};
-      for (final Article article in articlesById.values) {
-        final String trimmedUrl = article.url.trim();
-        if (trimmedUrl.isNotEmpty) {
-          articlesBySourceAndUrl
-              .putIfAbsent(article.sourceId, () => <String, Article>{})
-              [trimmedUrl] = article;
-        }
-      }
+      final ArticleIdentityIndex identityIndex =
+          ArticleIdentityIndex(existingRows.map(_articleFromRow));
 
       final DateTime normalizedFetchedAt = fetchedAt.toUtc();
       final List<FeedSource> updatedSources = <FeedSource>[];
@@ -507,41 +506,13 @@ class LibraryDatabase extends _$LibraryDatabase {
             );
           }
 
-          final Article? existingById = articlesById[candidate.id];
-          if (existingById != null &&
-              existingById.sourceId != candidate.sourceId) {
-            throw StateError(
-              'Refresh article ID collision for ${candidate.id}.',
-            );
-          }
-          final String candidateUrl = candidate.url.trim();
-          final Article? existing = existingById ??
-              (candidateUrl.isEmpty
-                  ? null
-                  : articlesBySourceAndUrl[candidate.sourceId]
-                      ?[candidateUrl]);
-          final Article nextArticle = candidate.copyWith(
-            id: existing?.id ?? candidate.id,
-            publishedAt: candidate.publishedAt.toUtc(),
-            readState: existing?.readState ?? ArticleReadState.unread,
-            starred: existing?.starred ?? false,
-            savedForLater: existing?.savedForLater ?? false,
-          );
-
-          articlesById[nextArticle.id] = nextArticle;
+          final Article? existing = identityIndex.match(candidate);
+          final Article nextArticle = ArticleIdentityIndex.merge(candidate, existing);
+          identityIndex.put(nextArticle);
           if (existing == null) {
             newArticles.add(nextArticle);
           }
           changedArticlesById[nextArticle.id] = nextArticle;
-
-          final String nextUrl = nextArticle.url.trim();
-          if (nextUrl.isNotEmpty) {
-            articlesBySourceAndUrl
-                .putIfAbsent(
-                  nextArticle.sourceId,
-                  () => <String, Article>{},
-                )[nextUrl] = nextArticle;
-          }
         }
         await (delete(storageMetadata)
               ..where((StorageMetadata table) => table.key.equals(attemptKey)))
@@ -618,20 +589,8 @@ class LibraryDatabase extends _$LibraryDatabase {
                       table.id.isIn(candidateArticleIds),
             ))
           .get();
-      final Map<String, Article> articlesById = <String, Article>{
-        for (final ArticleRow row in existingRows)
-          row.id: _articleFromRow(row),
-      };
-      final Map<String, Map<String, Article>> articlesBySourceAndUrl =
-          <String, Map<String, Article>>{};
-      for (final Article article in articlesById.values) {
-        final String url = article.url.trim();
-        if (url.isNotEmpty) {
-          articlesBySourceAndUrl
-              .putIfAbsent(article.sourceId, () => <String, Article>{})[url] =
-              article;
-        }
-      }
+      final ArticleIdentityIndex identityIndex =
+          ArticleIdentityIndex(existingRows.map(_articleFromRow));
 
       final DateTime normalizedFetchedAt = fetchedAt.toUtc();
       final List<FeedSource> updatedSources = <FeedSource>[];
@@ -673,40 +632,13 @@ class LibraryDatabase extends _$LibraryDatabase {
             );
           }
 
-          final Article? existingById = articlesById[candidate.id];
-          if (existingById != null &&
-              existingById.sourceId != candidate.sourceId) {
-            throw StateError(
-              'Refresh article ID collision for ${candidate.id}.',
-            );
-          }
-          final String candidateUrl = candidate.url.trim();
-          final Article? existing = existingById ??
-              (candidateUrl.isEmpty
-                  ? null
-                  : articlesBySourceAndUrl[candidate.sourceId]?[candidateUrl]);
-          final Article nextArticle = candidate.copyWith(
-            id: existing?.id ?? candidate.id,
-            publishedAt: candidate.publishedAt.toUtc(),
-            readState: existing?.readState ?? ArticleReadState.unread,
-            starred: existing?.starred ?? false,
-            savedForLater: existing?.savedForLater ?? false,
-          );
-
-          articlesById[nextArticle.id] = nextArticle;
+          final Article? existing = identityIndex.match(candidate);
+          final Article nextArticle = ArticleIdentityIndex.merge(candidate, existing);
+          identityIndex.put(nextArticle);
           if (existing == null) {
             newArticles.add(nextArticle);
           }
           changedArticlesById[nextArticle.id] = nextArticle;
-
-          final String nextUrl = nextArticle.url.trim();
-          if (nextUrl.isNotEmpty) {
-            articlesBySourceAndUrl
-                .putIfAbsent(
-                  nextArticle.sourceId,
-                  () => <String, Article>{},
-                )[nextUrl] = nextArticle;
-          }
         }
       }
 
@@ -884,6 +816,8 @@ class LibraryDatabase extends _$LibraryDatabase {
       title: article.title,
       author: Value<String?>(article.author),
       publishedAt: article.publishedAt.toUtc(),
+      entryIdentity: Value<String?>(article.entryIdentity),
+      publishedAtEstimated: Value<bool>(article.publishedAtEstimated),
       summary: Value<String?>(article.summary),
       summaryHtml: Value<String?>(article.summaryHtml),
       content: Value<String?>(article.content),
@@ -919,6 +853,8 @@ class LibraryDatabase extends _$LibraryDatabase {
       title: row.title,
       author: row.author,
       publishedAt: row.publishedAt,
+      entryIdentity: row.entryIdentity,
+      publishedAtEstimated: row.publishedAtEstimated,
       summary: row.summary,
       summaryHtml: row.summaryHtml,
       content: row.content,

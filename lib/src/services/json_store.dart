@@ -388,6 +388,7 @@ class JsonStore {
           'author',
           'summary',
           'summaryHtml',
+          'entryIdentity',
           'content',
           'contentHtml',
           'url',
@@ -412,7 +413,7 @@ class JsonStore {
       }
       _validateOptionalBools(
         item,
-        const <String>['starred', 'savedForLater'],
+        const <String>['starred', 'savedForLater', 'publishedAtEstimated'],
         'articles.json[$index]',
       );
 
