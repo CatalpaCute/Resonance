@@ -14,11 +14,13 @@ import '../models/article.dart';
 import '../models/archived_source.dart';
 import '../models/auto_refresh.dart';
 import '../models/feed_source.dart';
+import '../models/full_text_cache.dart';
 import '../models/reader_settings.dart';
 import '../models/reading_position.dart';
 import '../models/user_profile.dart';
 import '../services/auto_refresh_engine.dart';
 import '../services/cloud_service_router.dart';
+import '../services/full_text_extractor.dart';
 import '../services/json_store.dart';
 import '../services/official_cloud_service.dart';
 import '../services/private_webdav_service.dart';
@@ -39,15 +41,18 @@ class ReaderController extends ChangeNotifier {
     required JsonStore store,
     required CloudServiceResolver cloudServiceResolver,
     required RssService rssService,
+    FullTextExtractor? fullTextExtractor,
     Duration contentAutoSyncDebounceDuration = const Duration(seconds: 15),
   })  : _store = store,
         _cloudServiceResolver = cloudServiceResolver,
         _rssService = rssService,
+        _fullTextExtractor = fullTextExtractor ?? FullTextExtractor(),
         _contentAutoSyncDebounceDuration = contentAutoSyncDebounceDuration;
 
   final JsonStore _store;
   final CloudServiceResolver _cloudServiceResolver;
   final RssService _rssService;
+  final FullTextExtractor _fullTextExtractor;
   final Duration _contentAutoSyncDebounceDuration;
   late final AutoRefreshEngine _autoRefreshEngine = AutoRefreshEngine(
     store: _store,
@@ -91,6 +96,12 @@ class ReaderController extends ChangeNotifier {
       <String, ArticleReadingPosition>{};
   Map<String, ArchivedSourceMeta> _archivedSources =
       <String, ArchivedSourceMeta>{};
+  Set<String> _cachedFullTextIds = <String>{};
+  final Map<String, CachedFullText> _loadedFullTexts =
+      <String, CachedFullText>{};
+  final Set<String> _activeFullTextIds = <String>{};
+  final Set<String> _extractingFullTextIds = <String>{};
+  final Map<String, String> _fullTextErrors = <String, String>{};
   bool _syncingPendingAccountState = false;
   Timer? _contentCloudSyncDebounceTimer;
   bool _contentCloudSyncPending = false;
@@ -285,6 +296,7 @@ class ReaderController extends ChangeNotifier {
       _setSettings(persisted.settings, dirty: false);
       _readingPositions = await _store.loadReadingPositions();
       _archivedSources = await _store.loadArchivedSources();
+      _cachedFullTextIds = await _store.loadCachedFullTextIds();
       _clearDirtyFlags();
       await _loadUserState();
       await _syncPendingAccountStateIfNeeded();
@@ -417,6 +429,116 @@ class ReaderController extends ChangeNotifier {
 
   ArticleReadingPosition? readingPositionFor(String articleId) {
     return _readingPositions[articleId];
+  }
+
+  bool isViewingFullText(String articleId) {
+    return _activeFullTextIds.contains(articleId) &&
+        _loadedFullTexts.containsKey(articleId);
+  }
+
+  bool hasCachedFullText(String articleId) {
+    return _cachedFullTextIds.contains(articleId) ||
+        _loadedFullTexts.containsKey(articleId);
+  }
+
+  bool isExtractingFullText(String articleId) {
+    return _extractingFullTextIds.contains(articleId);
+  }
+
+  String? fullTextErrorFor(String articleId) {
+    return _fullTextErrors[articleId];
+  }
+
+  CachedFullText? activeFullTextFor(String articleId) {
+    if (!_activeFullTextIds.contains(articleId)) {
+      return null;
+    }
+    return _loadedFullTexts[articleId];
+  }
+
+  void useOriginalContentForArticle(String articleId) {
+    final bool removedActive = _activeFullTextIds.remove(articleId);
+    final bool removedError = _fullTextErrors.remove(articleId) != null;
+    if (removedActive || removedError) {
+      notifyListeners();
+    }
+  }
+
+  void dismissFullTextError(String articleId) {
+    if (_fullTextErrors.remove(articleId) != null) {
+      notifyListeners();
+    }
+  }
+
+  Future<void> toggleFullTextForArticle(Article article) async {
+    if (isViewingFullText(article.id)) {
+      useOriginalContentForArticle(article.id);
+      return;
+    }
+    await extractFullTextForArticle(article);
+  }
+
+  Future<void> extractFullTextForArticle(
+    Article article, {
+    bool forceRefresh = false,
+  }) async {
+    final String articleId = article.id;
+    if (_extractingFullTextIds.contains(articleId)) {
+      return;
+    }
+
+    _fullTextErrors.remove(articleId);
+
+    if (!forceRefresh) {
+      final CachedFullText? inMemory = _loadedFullTexts[articleId];
+      if (inMemory != null) {
+        _activeFullTextIds.add(articleId);
+        notifyListeners();
+        return;
+      }
+      if (_cachedFullTextIds.contains(articleId)) {
+        final CachedFullText? stored = await _store.loadFullTextCache(articleId);
+        if (stored != null) {
+          _loadedFullTexts[articleId] = stored;
+          _activeFullTextIds.add(articleId);
+          notifyListeners();
+          return;
+        }
+        _cachedFullTextIds.remove(articleId);
+      }
+    }
+
+    if (article.url.trim().isEmpty) {
+      _fullTextErrors[articleId] = _strings.fullTextMissingUrl;
+      notifyListeners();
+      return;
+    }
+
+    _extractingFullTextIds.add(articleId);
+    notifyListeners();
+
+    try {
+      final ExtractedFullText extracted =
+          await _fullTextExtractor.extractFromUrl(article.url);
+      final CachedFullText entry = CachedFullText(
+        articleId: articleId,
+        url: article.url.trim(),
+        contentHtml: extracted.contentHtml,
+        contentText: extracted.contentText,
+        fetchedAt: DateTime.now().toUtc(),
+        title: extracted.title,
+      );
+      await _store.saveFullTextCache(entry);
+      _cachedFullTextIds.add(articleId);
+      _loadedFullTexts[articleId] = entry;
+      _activeFullTextIds.add(articleId);
+      _statusMessage = _strings.fullTextLoadedStatus;
+    } on Object {
+      _fullTextErrors[articleId] = _strings.fullTextExtractionFailed;
+    } finally {
+      _extractingFullTextIds.remove(articleId);
+      notifyListeners();
+    }
   }
 
   Future<void> saveReadingPosition({
@@ -1240,10 +1362,16 @@ class ReaderController extends ChangeNotifier {
         if (_readingPositions.remove(articleId) != null) {
           positionsChanged = true;
         }
+        _cachedFullTextIds.remove(articleId);
+        _loadedFullTexts.remove(articleId);
+        _activeFullTextIds.remove(articleId);
+        _extractingFullTextIds.remove(articleId);
+        _fullTextErrors.remove(articleId);
       }
       if (positionsChanged) {
         await _store.saveReadingPositions(_readingPositions);
       }
+      await _store.deleteFullTextCaches(removedArticleIds);
     }
 
     if (retainedFromSource > 0) {

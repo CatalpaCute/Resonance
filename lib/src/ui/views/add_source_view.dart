@@ -513,7 +513,7 @@ class _FeedRemovalOptionTile extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ReaderPalette palette = AppTheme.paletteOf(context);
     final Color activeColor =
-        destructive ? theme.colorScheme.error : palette.accent;
+        destructive ? theme.colorScheme.error : theme.colorScheme.primary;
 
     return Material(
       color: Colors.transparent,
@@ -527,7 +527,7 @@ class _FeedRemovalOptionTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected
                 ? activeColor.withValues(alpha: 0.08)
-                : palette.cardBackground,
+                : palette.panelBackground,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: selected
@@ -559,7 +559,7 @@ class _FeedRemovalOptionTile extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         color: destructive && selected
                             ? theme.colorScheme.error
-                            : palette.primaryText,
+                            : theme.colorScheme.onSurface,
                       ),
                     ),
                     const SizedBox(height: 3),

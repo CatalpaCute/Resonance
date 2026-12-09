@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/article.dart';
 import '../models/archived_source.dart';
 import '../models/feed_source.dart';
+import '../models/full_text_cache.dart';
 import '../models/reader_settings.dart';
 import '../models/reading_position.dart';
 import '../models/user_profile.dart';
@@ -150,6 +151,22 @@ class JsonStore {
     Map<String, ArchivedSourceMeta> sources,
   ) async {
     await (await _database()).saveArchivedSources(sources);
+  }
+
+  Future<Set<String>> loadCachedFullTextIds() async {
+    return (await _database()).loadCachedFullTextIds();
+  }
+
+  Future<CachedFullText?> loadFullTextCache(String articleId) async {
+    return (await _database()).loadFullTextCache(articleId);
+  }
+
+  Future<void> saveFullTextCache(CachedFullText entry) async {
+    await (await _database()).saveFullTextCache(entry);
+  }
+
+  Future<void> deleteFullTextCaches(Iterable<String> articleIds) async {
+    await (await _database()).deleteFullTextCaches(articleIds);
   }
 
   Future<void> saveChanges({

@@ -7,6 +7,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import '../models/article.dart';
 import '../models/archived_source.dart';
 import '../models/feed_source.dart';
+import '../models/full_text_cache.dart';
 import '../models/reader_settings.dart';
 import '../models/reading_position.dart';
 
@@ -115,6 +116,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   static const String _readingPositionsKey = 'reading_positions_v1';
   static const int _maxStoredReadingPositions = 500;
   static const String _archivedSourcesKey = 'archived_sources_v1';
+  static const String _fullTextCachePrefix = 'full_text:';
 
   static LibraryDatabase openAt(String databasePath) {
     return LibraryDatabase(
@@ -292,6 +294,60 @@ class LibraryDatabase extends _$LibraryDatabase {
         value: jsonEncode(encoded),
       ),
     );
+  }
+
+  Future<Set<String>> loadCachedFullTextIds() async {
+    final List<StorageMetadataRow> rows = await (select(storageMetadata)
+          ..where(
+            (StorageMetadata table) =>
+                table.key.like('$_fullTextCachePrefix%'),
+          ))
+        .get();
+    return rows
+        .map(
+          (StorageMetadataRow row) =>
+              row.key.substring(_fullTextCachePrefix.length),
+        )
+        .where((String id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  Future<CachedFullText?> loadFullTextCache(String articleId) async {
+    final StorageMetadataRow? row = await (select(storageMetadata)
+          ..where(
+            (StorageMetadata table) =>
+                table.key.equals('$_fullTextCachePrefix$articleId'),
+          ))
+        .getSingleOrNull();
+    if (row == null) {
+      return null;
+    }
+    try {
+      return CachedFullText.fromJson(jsonDecode(row.value));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> saveFullTextCache(CachedFullText entry) async {
+    await into(storageMetadata).insertOnConflictUpdate(
+      StorageMetadataCompanion.insert(
+        key: '$_fullTextCachePrefix${entry.articleId}',
+        value: jsonEncode(entry.toJson()),
+      ),
+    );
+  }
+
+  Future<void> deleteFullTextCaches(Iterable<String> articleIds) async {
+    final List<String> keys = articleIds
+        .map((String id) => '$_fullTextCachePrefix$id')
+        .toList(growable: false);
+    if (keys.isEmpty) {
+      return;
+    }
+    await (delete(storageMetadata)
+          ..where((StorageMetadata table) => table.key.isIn(keys)))
+        .go();
   }
 
   Future<

@@ -284,6 +284,10 @@ class _ReaderHomeState extends State<ReaderHome> {
       });
       return true;
     }
+    if (key == LogicalKeyboardKey.keyE) {
+      unawaited(controller.toggleFullTextForArticle(selected));
+      return true;
+    }
     return false;
   }
 
@@ -4364,6 +4368,7 @@ class _KeyboardShortcutsDialog extends StatelessWidget {
       (label: strings.shortcutToggleStar, shortcut: 'S'),
       (label: strings.shortcutToggleReadLater, shortcut: 'B'),
       (label: strings.shortcutToggleFocus, shortcut: 'F'),
+      (label: strings.shortcutToggleFullText, shortcut: 'E'),
       (label: strings.shortcutRefresh, shortcut: 'R'),
       (label: strings.shortcutExitFocus, shortcut: 'Esc'),
       (label: strings.shortcutHelp, shortcut: '?'),

@@ -1385,6 +1385,63 @@ class AppStrings {
         zhHant: '閱讀排版',
         en: 'Reading typography',
       );
+  String fullTextActionTooltip({
+    required bool viewingFullText,
+    required bool cached,
+  }) {
+    if (viewingFullText) {
+      return _text(
+        zhCn: '切回原始订阅内容',
+        zhHant: '切回原始訂閱內容',
+        en: 'Back to original feed content',
+      );
+    }
+    if (cached) {
+      return _text(
+        zhCn: '查看已缓存全文',
+        zhHant: '檢視已快取全文',
+        en: 'Read cached full text',
+      );
+    }
+    return _text(
+      zhCn: '提取网页全文',
+      zhHant: '擷取網頁全文',
+      en: 'Fetch full text',
+    );
+  }
+
+  String get fullTextBannerLabel => _text(
+        zhCn: '正在阅读网页全文（已离线缓存）',
+        zhHant: '正在閱讀網頁全文（已離線快取）',
+        en: 'Reading extracted full text (cached offline)',
+      );
+  String get fullTextSwitchToOriginal => _text(
+        zhCn: '切回原文摘要',
+        zhHant: '切回原文摘要',
+        en: 'Original',
+      );
+  String get fullTextRefreshTooltip => _text(
+        zhCn: '重新提取全文',
+        zhHant: '重新擷取全文',
+        en: 'Re-fetch full text',
+      );
+  String get fullTextLoadedStatus => _text(
+        zhCn: '已提取正文并保存到离线缓存',
+        zhHant: '已擷取正文並儲存至離線快取',
+        en: 'Full text extracted and cached offline',
+      );
+  String get fullTextMissingUrl => _text(
+        zhCn: '该文章没有可用的原文链接，已保留原始订阅内容。',
+        zhHant: '該文章沒有可用的原文連結，已保留原始訂閱內容。',
+        en: 'This article has no link to fetch; showing original feed content.',
+      );
+  String get fullTextExtractionFailed => _text(
+        zhCn: '无法从原网页提取正文，已回退显示原始订阅内容。',
+        zhHant: '無法從原網頁擷取正文，已回退顯示原始訂閱內容。',
+        en: 'Could not extract full text from the webpage; showing original feed content.',
+      );
+  String get fullTextRetry =>
+      _text(zhCn: '重试', zhHant: '重試', en: 'Retry');
   String readerFocusModeTooltip(bool expanded) => _text(
         zhCn: expanded ? '退出专注阅读' : '专注阅读',
         zhHant: expanded ? '退出專注閱讀' : '專注閱讀',
@@ -1474,6 +1531,11 @@ class AppStrings {
         zhCn: '切换专注阅读',
         zhHant: '切換專注閱讀',
         en: 'Toggle focus mode',
+      );
+  String get shortcutToggleFullText => _text(
+        zhCn: '获取 / 切换全文',
+        zhHant: '取得 / 切換全文',
+        en: 'Toggle full text',
       );
   String get shortcutRefresh => _text(
         zhCn: '刷新全部订阅',
