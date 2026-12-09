@@ -14,6 +14,7 @@ import '../models/article.dart';
 import '../models/auto_refresh.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
+import '../models/reading_position.dart';
 import '../models/user_profile.dart';
 import '../services/auto_refresh_engine.dart';
 import '../services/cloud_service_router.dart';
@@ -86,6 +87,8 @@ class ReaderController extends ChangeNotifier {
   String? _errorMessage;
   String? _statusMessage;
   final Set<String> _refreshingFeedIds = <String>{};
+  Map<String, ArticleReadingPosition> _readingPositions =
+      <String, ArticleReadingPosition>{};
   bool _syncingPendingAccountState = false;
   Timer? _contentCloudSyncDebounceTimer;
   bool _contentCloudSyncPending = false;
@@ -277,6 +280,7 @@ class ReaderController extends ChangeNotifier {
       _setFeeds(persisted.feeds, dirty: false);
       _setArticles(persisted.articles, dirty: false);
       _setSettings(persisted.settings, dirty: false);
+      _readingPositions = await _store.loadReadingPositions();
       _clearDirtyFlags();
       await _loadUserState();
       await _syncPendingAccountStateIfNeeded();
@@ -391,11 +395,72 @@ class ReaderController extends ChangeNotifier {
       _currentRoute = AppRouteId.readerDetail;
     }
     _compactReaderOpen = openInReaderRoute;
-    if (!article.isRead) {
+    if (!article.isRead &&
+        _settings.markAsReadBehavior == MarkAsReadBehavior.onOpen) {
       await _replaceArticle(article.copyWith(readState: ArticleReadState.read));
     } else {
       notifyListeners();
     }
+  }
+
+  Future<void> markArticleAsRead(Article article) async {
+    final Article? current = _articleById(article.id);
+    if (current == null || current.isRead) {
+      return;
+    }
+    await _replaceArticle(current.copyWith(readState: ArticleReadState.read));
+  }
+
+  ArticleReadingPosition? readingPositionFor(String articleId) {
+    return _readingPositions[articleId];
+  }
+
+  Future<void> saveReadingPosition({
+    required String articleId,
+    required double scrollOffset,
+    required double progressRatio,
+  }) async {
+    if (_articleById(articleId) == null) {
+      return;
+    }
+    final double normalizedOffset = scrollOffset.isFinite && scrollOffset > 0
+        ? scrollOffset
+        : 0;
+    final double normalizedRatio = progressRatio.isFinite
+        ? progressRatio.clamp(0.0, 1.0).toDouble()
+        : 0;
+    final ArticleReadingPosition candidate = ArticleReadingPosition(
+      articleId: articleId,
+      scrollOffset: normalizedOffset,
+      progressRatio: normalizedRatio,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    if (!candidate.isMeaningful) {
+      if (_readingPositions.remove(articleId) != null) {
+        await _store.saveReadingPositions(_readingPositions);
+      }
+      return;
+    }
+    final ArticleReadingPosition? existing = _readingPositions[articleId];
+    if (existing != null &&
+        (existing.scrollOffset - candidate.scrollOffset).abs() < 6 &&
+        (existing.progressRatio - candidate.progressRatio).abs() < 0.005) {
+      return;
+    }
+    _readingPositions[articleId] = candidate;
+    if (_readingPositions.length > 500) {
+      final List<ArticleReadingPosition> sorted =
+          _readingPositions.values.toList(growable: false)
+            ..sort(
+              (ArticleReadingPosition first, ArticleReadingPosition second) =>
+                  second.updatedAt.compareTo(first.updatedAt),
+            );
+      _readingPositions = <String, ArticleReadingPosition>{
+        for (final ArticleReadingPosition item in sorted.take(500))
+          item.articleId: item,
+      };
+    }
+    await _store.saveReadingPositions(_readingPositions);
   }
 
   void closeReaderRoute() {
@@ -556,6 +621,11 @@ class ReaderController extends ChangeNotifier {
 
   Future<void> setArticleContentMode(ArticleContentMode mode) async {
     _setSettings(_settings.copyWith(articleContentMode: mode));
+    await _persistSettings();
+  }
+
+  Future<void> setMarkAsReadBehavior(MarkAsReadBehavior behavior) async {
+    _setSettings(_settings.copyWith(markAsReadBehavior: behavior));
     await _persistSettings();
   }
 

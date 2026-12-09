@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/article.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
+import '../models/reading_position.dart';
 import '../models/user_profile.dart';
 import '../storage/library_database.dart';
 
@@ -128,6 +129,16 @@ class JsonStore {
 
   Future<void> saveSettings(ReaderSettings settings) async {
     await (await _database()).saveSettings(settings);
+  }
+
+  Future<Map<String, ArticleReadingPosition>> loadReadingPositions() async {
+    return (await _database()).loadReadingPositions();
+  }
+
+  Future<void> saveReadingPositions(
+    Map<String, ArticleReadingPosition> positions,
+  ) async {
+    await (await _database()).saveReadingPositions(positions);
   }
 
   Future<void> saveChanges({

@@ -247,6 +247,29 @@ class AppStrings {
     }
   }
 
+  String get markAsReadBehaviorTitle => _text(
+        zhCn: '已读标记方式',
+        zhHant: '已讀標記方式',
+        en: 'Mark as Read Behavior',
+      );
+  String get markAsReadBehaviorHint => _text(
+        zhCn: '控制阅读文章时何时自动标为已读；阅读位置会自动记住以便续读。',
+        zhHant: '控制閱讀文章時何時自動標為已讀；閱讀位置會自動記住以便續讀。',
+        en: 'Choose when opening an article marks it as read. Reading position is remembered automatically.',
+      );
+  String markAsReadBehaviorLabel(MarkAsReadBehavior behavior) {
+    switch (behavior) {
+      case MarkAsReadBehavior.onOpen:
+        return _text(zhCn: '打开即已读', zhHant: '開啟即已讀', en: 'On Open');
+      case MarkAsReadBehavior.afterDelay:
+        return _text(zhCn: '停留 5 秒', zhHant: '停留 5 秒', en: 'After 5s');
+      case MarkAsReadBehavior.onScrollToEnd:
+        return _text(zhCn: '滚到底部', zhHant: '捲至底部', en: 'On Scroll End');
+      case MarkAsReadBehavior.manual:
+        return _text(zhCn: '完全手动', zhHant: '完全手動', en: 'Manual Only');
+    }
+  }
+
   String languageModeLabel(AppLanguageMode mode) {
     switch (mode) {
       case AppLanguageMode.system:

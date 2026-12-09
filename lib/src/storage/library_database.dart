@@ -7,6 +7,7 @@ import 'package:drift_flutter/drift_flutter.dart';
 import '../models/article.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
+import '../models/reading_position.dart';
 
 part 'library_database.g.dart';
 
@@ -110,6 +111,8 @@ class LibraryDatabase extends _$LibraryDatabase {
   static const String _legacyImportKey = 'legacy_json_import_v1';
   static const String _autoRefreshAttemptPrefix = 'auto_refresh_attempt:';
   static const Duration _autoRefreshAttemptTimeout = Duration(minutes: 10);
+  static const String _readingPositionsKey = 'reading_positions_v1';
+  static const int _maxStoredReadingPositions = 500;
 
   static LibraryDatabase openAt(String databasePath) {
     return LibraryDatabase(
@@ -191,6 +194,58 @@ class LibraryDatabase extends _$LibraryDatabase {
       throw const FormatException('Stored reader settings are not a JSON object.');
     }
     return ReaderSettings.fromJson(decoded);
+  }
+
+  Future<Map<String, ArticleReadingPosition>> loadReadingPositions() async {
+    final StorageMetadataRow? row = await (select(storageMetadata)
+          ..where(
+            (StorageMetadata table) => table.key.equals(_readingPositionsKey),
+          ))
+        .getSingleOrNull();
+    if (row == null) {
+      return <String, ArticleReadingPosition>{};
+    }
+    try {
+      final Object? decoded = jsonDecode(row.value);
+      if (decoded is! Map<String, dynamic>) {
+        return <String, ArticleReadingPosition>{};
+      }
+      final Map<String, ArticleReadingPosition> result =
+          <String, ArticleReadingPosition>{};
+      for (final MapEntry<String, dynamic> entry in decoded.entries) {
+        final ArticleReadingPosition? parsed =
+            ArticleReadingPosition.fromJson(entry.key, entry.value);
+        if (parsed != null && parsed.isMeaningful) {
+          result[entry.key] = parsed;
+        }
+      }
+      return result;
+    } on FormatException {
+      return <String, ArticleReadingPosition>{};
+    }
+  }
+
+  Future<void> saveReadingPositions(
+    Map<String, ArticleReadingPosition> positions,
+  ) async {
+    final List<ArticleReadingPosition> sorted = positions.values
+        .where((ArticleReadingPosition item) => item.isMeaningful)
+        .toList(growable: false)
+      ..sort(
+        (ArticleReadingPosition first, ArticleReadingPosition second) =>
+            second.updatedAt.compareTo(first.updatedAt),
+      );
+    final Map<String, dynamic> encoded = <String, dynamic>{
+      for (final ArticleReadingPosition item
+          in sorted.take(_maxStoredReadingPositions))
+        item.articleId: item.toJson(),
+    };
+    await into(storageMetadata).insertOnConflictUpdate(
+      StorageMetadataCompanion.insert(
+        key: _readingPositionsKey,
+        value: jsonEncode(encoded),
+      ),
+    );
   }
 
   Future<

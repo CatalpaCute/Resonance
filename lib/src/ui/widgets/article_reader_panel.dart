@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../localization/app_strings.dart';
 import '../../models/article.dart';
 import '../../models/reader_settings.dart';
+import '../../models/reading_position.dart';
 import '../../state/reader_controller.dart';
 import '../../theme/app_dimens.dart';
 import '../../theme/app_theme.dart';
@@ -92,6 +93,13 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
   static const double _bottomBarBaseHeight = 58;
 
   final ScrollController _scrollController = ScrollController();
+  late final _ArticleReadingSessionCoordinator _session =
+      _ArticleReadingSessionCoordinator(
+    scrollController: _scrollController,
+    controller: widget.controller,
+    isMounted: () => mounted,
+    onSyncProgress: _syncProgress,
+  );
   bool _bottomBarVisible = true;
   double _lastScrollOffset = 0;
   ReaderProgressEstimate _progress = const ReaderProgressEstimate(
@@ -106,6 +114,7 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
     super.initState();
     _progress = _initialProgressFor(widget.article);
     _scrollController.addListener(_syncProgress);
+    _session.attachArticle(widget.article);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _syncProgress();
@@ -120,20 +129,15 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
       _progress = _initialProgressFor(widget.article);
       _bottomBarVisible = true;
       _lastScrollOffset = 0;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
-        }
-        if (_scrollController.hasClients) {
-          _scrollController.jumpTo(0);
-        }
-        _syncProgress();
-      });
+      _session.attachArticle(widget.article);
+    } else {
+      _session.syncReadBehavior(widget.article);
     }
   }
 
   @override
   void dispose() {
+    _session.dispose();
     _scrollController.removeListener(_syncProgress);
     _scrollController.dispose();
     super.dispose();
@@ -168,8 +172,13 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
     final Widget reader = Stack(
       children: <Widget>[
         Positioned.fill(
-          child: SingleChildScrollView(
-            controller: _scrollController,
+          child: NotificationListener<UserScrollNotification>(
+            onNotification: (UserScrollNotification _) {
+              _session.markUserScrolled();
+              return false;
+            },
+            child: SingleChildScrollView(
+              controller: _scrollController,
             padding: EdgeInsets.fromLTRB(
               20,
               22,
@@ -226,6 +235,7 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
                 ),
               ),
             ),
+          ),
           ),
         ),
         Positioned(
@@ -301,6 +311,12 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
       scrollOffset: offset,
       maxScrollExtent: maxScrollExtent,
     );
+    _session.onScrollProgress(
+      article: article,
+      scrollOffset: offset,
+      maxScrollExtent: maxScrollExtent,
+      progress: next,
+    );
     bool nextBottomBarVisible = _bottomBarVisible;
     if (_scrollController.hasClients) {
       final double delta = offset - _lastScrollOffset;
@@ -352,6 +368,13 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
   static const double _toolbarHeight = 76;
 
   final ScrollController _scrollController = ScrollController();
+  late final _ArticleReadingSessionCoordinator _session =
+      _ArticleReadingSessionCoordinator(
+    scrollController: _scrollController,
+    controller: widget.controller,
+    isMounted: () => mounted,
+    onSyncProgress: _syncProgress,
+  );
   final ValueNotifier<String?> _hoveredLinkUrl = ValueNotifier<String?>(null);
   ReaderProgressEstimate _progress = const ReaderProgressEstimate(
     currentCharacters: 0,
@@ -365,6 +388,7 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
     super.initState();
     _progress = _initialProgressFor(widget.article);
     _scrollController.addListener(_syncProgress);
+    _session.attachArticle(widget.article);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _syncProgress();
@@ -378,20 +402,15 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
     if (oldWidget.article?.id != widget.article?.id) {
       _progress = _initialProgressFor(widget.article);
       _hoveredLinkUrl.value = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
-        }
-        if (_scrollController.hasClients) {
-          _scrollController.jumpTo(0);
-        }
-        _syncProgress();
-      });
+      _session.attachArticle(widget.article);
+    } else {
+      _session.syncReadBehavior(widget.article);
     }
   }
 
   @override
   void dispose() {
+    _session.dispose();
     _scrollController.removeListener(_syncProgress);
     _scrollController.dispose();
     _hoveredLinkUrl.dispose();
@@ -442,9 +461,14 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
               child: ScrollConfiguration(
                 behavior: ScrollConfiguration.of(context)
                     .copyWith(scrollbars: false),
-                child: SingleChildScrollView(
-                  physics: DesktopSmoothScroll.physics,
-                  controller: _scrollController,
+                child: NotificationListener<UserScrollNotification>(
+                  onNotification: (UserScrollNotification _) {
+                    _session.markUserScrolled();
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    physics: DesktopSmoothScroll.physics,
+                    controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(
                     34,
                     _toolbarHeight + 36,
@@ -514,6 +538,7 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
                       ),
                     ),
                   ),
+                ),
                 ),
               ),
             ),
@@ -592,11 +617,244 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
       scrollOffset: offset,
       maxScrollExtent: maxScrollExtent,
     );
+    _session.onScrollProgress(
+      article: article,
+      scrollOffset: offset,
+      maxScrollExtent: maxScrollExtent,
+      progress: next,
+    );
     if (next != _progress && mounted) {
       setState(() {
         _progress = next;
       });
     }
+  }
+}
+
+class _ArticleReadingSessionCoordinator {
+  _ArticleReadingSessionCoordinator({
+    required this.scrollController,
+    required this.controller,
+    required this.isMounted,
+    required this.onSyncProgress,
+  });
+
+  static const Duration _dwellMarkAsReadDuration = Duration(seconds: 5);
+  static const Duration _shortArticleReadDuration = Duration(milliseconds: 1500);
+  static const Duration _savePositionDebounce = Duration(milliseconds: 450);
+  static const Duration _restoreStabilizeDelay = Duration(milliseconds: 280);
+
+  final ScrollController scrollController;
+  final ReaderController controller;
+  final bool Function() isMounted;
+  final VoidCallback onSyncProgress;
+
+  String? _activeArticleId;
+  MarkAsReadBehavior? _armedBehavior;
+  Timer? _dwellReadTimer;
+  Timer? _shortArticleReadTimer;
+  Timer? _savePositionTimer;
+  Timer? _restoreStabilizeTimer;
+  bool _isRestoringPosition = false;
+  bool _userScrolledSinceOpen = false;
+  String? _pendingSaveArticleId;
+  double? _pendingSaveOffset;
+  double? _pendingSaveRatio;
+
+  void attachArticle(Article? article) {
+    _flushPendingPosition();
+    _cancelTimers();
+    _activeArticleId = article?.id;
+    _armedBehavior = null;
+    _userScrolledSinceOpen = false;
+
+    final ArticleReadingPosition? saved = article == null
+        ? null
+        : controller.readingPositionFor(article.id);
+    final bool shouldRestore = saved != null && saved.isMeaningful;
+    _isRestoringPosition = shouldRestore;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!isMounted() || _activeArticleId != article?.id) {
+        return;
+      }
+      if (scrollController.hasClients) {
+        if (shouldRestore) {
+          _jumpToSavedPosition(saved);
+        } else {
+          scrollController.jumpTo(0);
+        }
+      }
+      onSyncProgress();
+      if (shouldRestore) {
+        _restoreStabilizeTimer = Timer(_restoreStabilizeDelay, () {
+          if (!isMounted() || _activeArticleId != article?.id) {
+            return;
+          }
+          if (!_userScrolledSinceOpen && scrollController.hasClients) {
+            _jumpToSavedPosition(saved);
+          }
+          _isRestoringPosition = false;
+          onSyncProgress();
+        });
+      } else {
+        _isRestoringPosition = false;
+      }
+    });
+
+    syncReadBehavior(article);
+  }
+
+  void syncReadBehavior(Article? article) {
+    if (article == null || article.isRead) {
+      _dwellReadTimer?.cancel();
+      _dwellReadTimer = null;
+      _shortArticleReadTimer?.cancel();
+      _shortArticleReadTimer = null;
+      _armedBehavior = null;
+      return;
+    }
+    final MarkAsReadBehavior behavior = controller.settings.markAsReadBehavior;
+    if (_armedBehavior == behavior) {
+      return;
+    }
+    _armedBehavior = behavior;
+    _dwellReadTimer?.cancel();
+    _dwellReadTimer = null;
+    _shortArticleReadTimer?.cancel();
+    _shortArticleReadTimer = null;
+
+    if (behavior == MarkAsReadBehavior.afterDelay) {
+      final String targetId = article.id;
+      _dwellReadTimer = Timer(_dwellMarkAsReadDuration, () {
+        if (!isMounted() || _activeArticleId != targetId) {
+          return;
+        }
+        if (controller.settings.markAsReadBehavior !=
+            MarkAsReadBehavior.afterDelay) {
+          return;
+        }
+        unawaited(controller.markArticleAsRead(article));
+      });
+    }
+  }
+
+  void markUserScrolled() {
+    _userScrolledSinceOpen = true;
+    _restoreStabilizeTimer?.cancel();
+    _restoreStabilizeTimer = null;
+    _isRestoringPosition = false;
+  }
+
+  void onScrollProgress({
+    required Article? article,
+    required double scrollOffset,
+    required double maxScrollExtent,
+    required ReaderProgressEstimate progress,
+  }) {
+    if (article == null || article.id != _activeArticleId) {
+      return;
+    }
+    if (_isRestoringPosition) {
+      return;
+    }
+
+    _schedulePositionSave(
+      articleId: article.id,
+      scrollOffset: scrollOffset,
+      progressRatio: progress.ratio,
+    );
+
+    if (article.isRead ||
+        controller.settings.markAsReadBehavior !=
+            MarkAsReadBehavior.onScrollToEnd) {
+      return;
+    }
+
+    if (maxScrollExtent <= 24) {
+      if (_shortArticleReadTimer == null) {
+        final String targetId = article.id;
+        _shortArticleReadTimer = Timer(_shortArticleReadDuration, () {
+          if (!isMounted() || _activeArticleId != targetId) {
+            return;
+          }
+          if (controller.settings.markAsReadBehavior !=
+              MarkAsReadBehavior.onScrollToEnd) {
+            return;
+          }
+          unawaited(controller.markArticleAsRead(article));
+        });
+      }
+      return;
+    }
+
+    if (progress.ratio >= 0.94 || (maxScrollExtent - scrollOffset) <= 36) {
+      _shortArticleReadTimer?.cancel();
+      _shortArticleReadTimer = null;
+      unawaited(controller.markArticleAsRead(article));
+    }
+  }
+
+  void dispose() {
+    _flushPendingPosition();
+    _cancelTimers();
+  }
+
+  void _jumpToSavedPosition(ArticleReadingPosition saved) {
+    final double maxExtent = scrollController.position.maxScrollExtent;
+    if (maxExtent <= 0) {
+      return;
+    }
+    final double target = saved.progressRatio > 0
+        ? (saved.progressRatio * maxExtent).clamp(0.0, maxExtent).toDouble()
+        : saved.scrollOffset.clamp(0.0, maxExtent).toDouble();
+    if ((scrollController.offset - target).abs() > 2) {
+      scrollController.jumpTo(target);
+    }
+  }
+
+  void _schedulePositionSave({
+    required String articleId,
+    required double scrollOffset,
+    required double progressRatio,
+  }) {
+    _pendingSaveArticleId = articleId;
+    _pendingSaveOffset = scrollOffset;
+    _pendingSaveRatio = progressRatio;
+    _savePositionTimer?.cancel();
+    _savePositionTimer = Timer(_savePositionDebounce, _flushPendingPosition);
+  }
+
+  void _flushPendingPosition() {
+    _savePositionTimer?.cancel();
+    _savePositionTimer = null;
+    final String? articleId = _pendingSaveArticleId;
+    final double? offset = _pendingSaveOffset;
+    final double? ratio = _pendingSaveRatio;
+    _pendingSaveArticleId = null;
+    _pendingSaveOffset = null;
+    _pendingSaveRatio = null;
+    if (articleId == null || offset == null || ratio == null) {
+      return;
+    }
+    unawaited(
+      controller.saveReadingPosition(
+        articleId: articleId,
+        scrollOffset: offset,
+        progressRatio: ratio,
+      ),
+    );
+  }
+
+  void _cancelTimers() {
+    _dwellReadTimer?.cancel();
+    _dwellReadTimer = null;
+    _shortArticleReadTimer?.cancel();
+    _shortArticleReadTimer = null;
+    _savePositionTimer?.cancel();
+    _savePositionTimer = null;
+    _restoreStabilizeTimer?.cancel();
+    _restoreStabilizeTimer = null;
   }
 }
 

@@ -419,6 +419,26 @@ class SettingsViewState extends State<SettingsView> {
           ),
         ),
         _SettingsFlatSection(
+          title: strings.markAsReadBehaviorTitle,
+          subtitle: strings.markAsReadBehaviorHint,
+          child: _SettingsChoiceBar<MarkAsReadBehavior>(
+            direction: compact ? Axis.vertical : Axis.horizontal,
+            value: controller.settings.markAsReadBehavior,
+            options: MarkAsReadBehavior.values
+                .map(
+                  (MarkAsReadBehavior value) =>
+                      _SettingsChoiceOption<MarkAsReadBehavior>(
+                    value: value,
+                    label: strings.markAsReadBehaviorLabel(value),
+                  ),
+                )
+                .toList(),
+            onChanged: (MarkAsReadBehavior value) {
+              controller.setMarkAsReadBehavior(value);
+            },
+          ),
+        ),
+        _SettingsFlatSection(
           title: strings.readerFontSizeTitle,
           child: _SettingsChoiceBar<ReaderFontSize>(
             direction: compact ? Axis.vertical : Axis.horizontal,
