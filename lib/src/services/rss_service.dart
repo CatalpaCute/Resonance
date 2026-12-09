@@ -81,7 +81,43 @@ class _FetchedResponse {
   final List<int> bodyBytes;
 }
 
+/// Scope cancellation to one foreground refresh, not an unrelated worker.
+class RssCancellationToken {
+  bool _cancelled = false;
+  final Set<void Function()> _callbacks = <void Function()>{};
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    if (_cancelled) {
+      return;
+    }
+    _cancelled = true;
+    for (final callback in _callbacks.toList()) {
+      callback();
+    }
+    _callbacks.clear();
+  }
+
+  void register(void Function() callback) {
+    if (_cancelled) {
+      callback();
+    } else {
+      _callbacks.add(callback);
+    }
+  }
+
+  void unregister(void Function() callback) => _callbacks.remove(callback);
+}
+
 class RssService {
+  static final Object _cancellationKey = Object();
+  static RssCancellationToken? get _cancellation =>
+      Zone.current[_cancellationKey] as RssCancellationToken?;
+
+  static Future<T> withCancellation<T>(
+    RssCancellationToken token, Future<T> Function() action,
+  ) => runZoned(action, zoneValues: <Object, Object>{_cancellationKey: token});
+
   RssService({http.Client Function()? clientFactory})
       : _clientFactory = clientFactory ?? http.Client.new;
 
@@ -109,7 +145,7 @@ class RssService {
   }
 
   void _checkCancelled(int generation) {
-    if (generation != _cancelGeneration) {
+    if (generation != _cancelGeneration || (_cancellation?.isCancelled ?? false)) {
       throw const HttpException('Feed request cancelled');
     }
   }
@@ -307,8 +343,6 @@ class RssService {
         ];
       } on FormatException {
         // Most websites are HTML rather than XML.
-      } on XmlParserException {
-        // Fall through to standards-based HTML alternate-link discovery.
       }
       return discoverFromHtml(decoded, resolved);
     });
@@ -482,6 +516,9 @@ class RssService {
   ) async {
     final http.Client client = _clientFactory();
     _activeClients.add(client);
+    final RssCancellationToken? token = _cancellation;
+    final void Function() cancel = client.close;
+    token?.register(cancel);
     try {
       final http.Request request = http.Request('GET', uri)
         ..followRedirects = false
@@ -503,6 +540,7 @@ class RssService {
         );
       })().timeout(_remaining(deadline));
     } finally {
+      token?.unregister(cancel);
       _activeClients.remove(client);
       client.close();
     }
@@ -542,6 +580,9 @@ class RssService {
           );
 
     _activeSockets.add(socket);
+    final RssCancellationToken? token = _cancellation;
+    final void Function() cancel = socket.destroy;
+    token?.register(cancel);
     try {
       _checkCancelled(generation);
       final StringBuffer request = StringBuffer()
@@ -559,6 +600,7 @@ class RssService {
       final List<int> bytes = await _collectSocketBytes(socket).timeout(_remaining(deadline));
       return _parseRawHttpResponse(bytes);
     } finally {
+      token?.unregister(cancel);
       _activeSockets.remove(socket);
       socket.destroy();
     }

@@ -507,6 +507,15 @@ class ReaderController extends ChangeNotifier {
     await _persistSettings();
   }
 
+  /// Set mode and interval in one settings save, preserving explicit opt-in.
+  Future<void> applyRefreshPreset(int? minutes) async {
+    _setSettings(_settings.copyWith(
+      autoRefreshMode: minutes == null ? AutoRefreshMode.allOff : AutoRefreshMode.allOn,
+      globalAutoRefreshIntervalMinutes: minutes ?? _settings.globalAutoRefreshIntervalMinutes,
+    ));
+    await _persistSettings();
+  }
+
   Future<void> setAutoRefreshMode(AutoRefreshMode mode) async {
     _setSettings(_settings.copyWith(autoRefreshMode: mode));
     await _persistSettings();
@@ -1184,7 +1193,20 @@ class ReaderController extends ChangeNotifier {
     _markContentChangedForAutoSync();
   }
 
+  RssCancellationToken? _manualRefreshToken;
+  bool get canCancelManualRefresh =>
+      _manualRefreshToken != null && !_manualRefreshToken!.isCancelled;
+
+  void cancelManualRefresh() {
+    _manualRefreshToken?.cancel();
+    _statusMessage = _strings.refreshCancelled;
+    notifyListeners();
+  }
+
   Future<void> refreshAllFeeds() async {
+    if (_isBusy) {
+      return;
+    }
     final List<FeedSource> candidates =
         _feeds.where((FeedSource source) => source.enabled).toList();
     if (candidates.isEmpty) {
@@ -1195,6 +1217,8 @@ class ReaderController extends ChangeNotifier {
     await _runBusy(
       _strings.refreshingAllFeeds,
       () async {
+        final RssCancellationToken token = RssCancellationToken();
+        _manualRefreshToken = token;
         for (final FeedSource source in candidates) {
           _refreshingFeedIds.add(source.id);
         }
@@ -1206,8 +1230,12 @@ class ReaderController extends ChangeNotifier {
               await RssService.mapBounded<FeedSource, _ControllerFeedFetchResult?>(
             candidates, (FeedSource source) async {
             try {
-              final ParsedFeedResult parsed =
-                  await _rssService.fetchFeed(source.url);
+              if (token.isCancelled) {
+                return null;
+              }
+              final ParsedFeedResult parsed = await RssService.withCancellation(
+                token, () => _rssService.fetchFeed(source.url),
+              );
               return _ControllerFeedFetchResult(
                 source: source,
                 parsedResult: parsed,
@@ -1220,6 +1248,11 @@ class ReaderController extends ChangeNotifier {
               notifyListeners();
             }
           });
+          _manualRefreshToken = null;
+          if (token.isCancelled) {
+            _statusMessage = _strings.refreshCancelled;
+            return;
+          }
           final List<_ControllerFeedFetchResult> successfulResults =
               fetchResults.whereType<_ControllerFeedFetchResult>().toList();
           int refreshedCount = 0;
@@ -1255,6 +1288,7 @@ class ReaderController extends ChangeNotifier {
             _errorMessage = failures.take(5).join('\n');
           }
         } finally {
+          _manualRefreshToken = null;
           for (final FeedSource source in candidates) {
             _refreshingFeedIds.remove(source.id);
           }
@@ -1265,6 +1299,9 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> refreshSource(String sourceId) async {
+    if (_isBusy) {
+      return;
+    }
     final FeedSource? source = _feedById(sourceId);
     if (source == null) {
       return;
@@ -1272,11 +1309,19 @@ class ReaderController extends ChangeNotifier {
     await _runBusy(
       _strings.refreshingFeed(source.title),
       () async {
+        final RssCancellationToken token = RssCancellationToken();
+        _manualRefreshToken = token;
         _refreshingFeedIds.add(source.id);
         notifyListeners();
         try {
-          final ParsedFeedResult parsed =
-              await _rssService.fetchFeed(source.url);
+          final ParsedFeedResult parsed = await RssService.withCancellation(
+            token, () => _rssService.fetchFeed(source.url),
+          );
+          _manualRefreshToken = null;
+          if (token.isCancelled) {
+            _statusMessage = _strings.refreshCancelled;
+            return;
+          }
           final merged = await _store.mergeManualRefreshResults(
             refreshes: <({
               FeedSource source,
@@ -1296,8 +1341,16 @@ class ReaderController extends ChangeNotifier {
           if (merged.updatedSources.isNotEmpty) {
             _markContentChangedForAutoSync();
             _statusMessage = _strings.refreshedFeed(source.title);
+          } else {
+            _statusMessage = _strings.refreshSkipped;
           }
+        } on Object {
+          if (!token.isCancelled) {
+            rethrow;
+          }
+          _statusMessage = _strings.refreshCancelled;
         } finally {
+          _manualRefreshToken = null;
           _refreshingFeedIds.remove(source.id);
           notifyListeners();
         }

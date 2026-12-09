@@ -80,6 +80,15 @@ class AppStrings {
     }
   }
 
+  String get refreshPresets => _text(zhCn: '刷新方案', zhHant: '重新整理方案', en: 'Refresh presets');
+  String get refreshManualPreset => _text(zhCn: '仅手动', zhHant: '僅手動', en: 'Manual');
+  String get refreshFrequentPreset => _text(zhCn: '每小时', zhHant: '每小時', en: 'Hourly');
+  String get refreshBalancedPreset => _text(zhCn: '每3小时', zhHant: '每3小時', en: 'Every 3 hours');
+  String get refreshDailyPreset => _text(zhCn: '每天', zhHant: '每天', en: 'Daily');
+  String get refreshPresetHint => _text(zhCn: '后台执行时间受系统限制，可随时更改。', zhHant: '背景執行時間受系統限制，可隨時更改。', en: 'Background timing depends on your system. Change this anytime.');
+  String get cancelRefresh => _text(zhCn: '取消刷新', zhHant: '取消重新整理', en: 'Cancel refresh');
+  String get refreshCancelled => _text(zhCn: '已取消刷新', zhHant: '已取消重新整理', en: 'Refresh cancelled');
+  String get refreshSkipped => _text(zhCn: '订阅已变更，跳过旧刷新结果', zhHant: '訂閱已變更，略過舊結果', en: 'Feed changed; stale refresh skipped');
   String get discoverFeeds => _text(zhCn: '发现网站订阅', zhHant: '尋找網站訂閱', en: 'Discover website feeds');
   String get discoveringFeeds => _text(zhCn: '正在发现订阅…', zhHant: '正在尋找訂閱…', en: 'Discovering feeds…');
   String get noFeedsDiscovered => _text(zhCn: '未发现 RSS / Atom 订阅', zhHant: '未找到 RSS / Atom 訂閱', en: 'No RSS / Atom feeds found');

@@ -109,7 +109,8 @@ class _AddSourceViewState extends State<AddSourceView> {
     try {
       final XFile? file = await openFile(acceptedTypeGroups: <XTypeGroup>[
         const XTypeGroup(label: 'OPML', extensions: <String>['opml', 'xml'],
-            mimeTypes: <String>['text/xml', 'application/xml', 'text/x-opml']),
+            mimeTypes: <String>['text/xml', 'application/xml', 'text/x-opml'],
+            uniformTypeIdentifiers: <String>['public.xml', 'public.data']),
       ]);
       if (file == null || !mounted) {
         return;
@@ -204,8 +205,13 @@ class _AddSourceViewState extends State<AddSourceView> {
         return;
       }
       final AppStrings strings = context.strings;
-      if (kIsWeb || defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS) {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        final bool? saved = await const MethodChannel('resonance/opml')
+            .invokeMethod<bool>('export', Uint8List.fromList(utf8.encode(xml)));
+        if (saved == true) {
+          _opmlMessage(strings.opmlSaved);
+        }
+      } else if (kIsWeb || defaultTargetPlatform == TargetPlatform.iOS) {
         // file_selector does not expose a save dialog on these targets.
         await Clipboard.setData(ClipboardData(text: xml));
         _opmlMessage(strings.opmlCopied);
@@ -214,7 +220,7 @@ class _AddSourceViewState extends State<AddSourceView> {
           suggestedName: 'resonance-subscriptions.opml',
         );
         if (location != null) {
-          await XFile.fromData(utf8.encode(xml), mimeType: 'text/x-opml')
+          await XFile.fromData(Uint8List.fromList(utf8.encode(xml)), mimeType: 'text/x-opml')
               .saveTo(location.path);
           _opmlMessage(strings.opmlSaved);
         }
@@ -380,6 +386,8 @@ class _AddSourceViewState extends State<AddSourceView> {
                         height: 1.4,
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    _RefreshPresetPicker(controller: widget.controller),
                     const SizedBox(height: 12),
                     _AutoRefreshSubscriptionsPanel(
                       compact: compact,
@@ -590,6 +598,45 @@ class _AddSourceViewState extends State<AddSourceView> {
         }
         return;
     }
+  }
+}
+
+class _RefreshPresetPicker extends StatelessWidget {
+  const _RefreshPresetPicker({required this.controller});
+  final ReaderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppStrings strings = context.strings;
+    final ReaderSettings settings = controller.settings;
+    final List<({String label, int? minutes})> presets = [
+      (label: strings.refreshManualPreset, minutes: null),
+      (label: strings.refreshFrequentPreset, minutes: 60),
+      (label: strings.refreshBalancedPreset, minutes: 180),
+      (label: strings.refreshDailyPreset, minutes: 1440),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(strings.refreshPresets, style: Theme.of(context).textTheme.titleSmall),
+        Text(strings.refreshPresetHint, style: Theme.of(context).textTheme.bodySmall),
+        Wrap(
+          spacing: 6, runSpacing: 4,
+          children: presets.map((preset) => ChoiceChip(
+            label: Text(preset.label),
+            selected: preset.minutes == null
+                ? settings.autoRefreshMode == AutoRefreshMode.allOff
+                : settings.autoRefreshMode == AutoRefreshMode.allOn &&
+                    settings.globalAutoRefreshIntervalMinutes == preset.minutes,
+            onSelected: controller.isBusy ? null : (selected) async {
+              if (selected) {
+                await controller.applyRefreshPreset(preset.minutes);
+              }
+            },
+          )).toList(),
+        ),
+      ],
+    );
   }
 }
 

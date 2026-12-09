@@ -140,8 +140,10 @@ class LibraryDatabase extends _$LibraryDatabase {
   MigrationStrategy get migration => MigrationStrategy(
         onUpgrade: (Migrator migrator, int from, int to) async {
           if (from < 2) {
-            await migrator.addColumn(articles, articles.entryIdentity);
-            await migrator.addColumn(articles, articles.publishedAtEstimated);
+            await transaction(() async {
+              await migrator.addColumn(articles, articles.entryIdentity);
+              await migrator.addColumn(articles, articles.publishedAtEstimated);
+            });
           }
         },
         onCreate: (Migrator migrator) async {
