@@ -1030,7 +1030,7 @@ class RssService {
 
   String? _guidLink(XmlElement item) {
     final XmlElement? guid = _firstChild(item, <String>{'guid'});
-    if (guid == null) {
+    if (guid == null || guid.getAttribute('isPermaLink')?.toLowerCase() == 'false') {
       return null;
     }
     final String text = guid.innerText.trim();
