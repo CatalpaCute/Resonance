@@ -816,6 +816,69 @@ class AppStrings {
         en: 'Delete $title? Its cached articles will be removed as well.',
       );
 
+  String deleteSourceOverview(String title, int totalCount, int bookmarkedCount) {
+    if (bookmarkedCount > 0) {
+      return _text(
+        zhCn: '正在退订「$title」（共 $totalCount 篇文章，其中 $bookmarkedCount 篇已收藏或加入稍后阅读）。请选择文章处理方式：',
+        zhHant: '正在退訂「$title」（共 $totalCount 篇文章，其中 $bookmarkedCount 篇已收藏或加入稍後閱讀）。請選擇文章處理方式：',
+        en: 'Removing "$title" ($totalCount articles, including $bookmarkedCount starred or saved for later). Choose how to handle its articles:',
+      );
+    }
+    return _text(
+      zhCn: '正在退订「$title」（共 $totalCount 篇文章）。请选择文章处理方式：',
+      zhHant: '正在退訂「$title」（共 $totalCount 篇文章）。請選擇文章處理方式：',
+      en: 'Removing "$title" ($totalCount articles). Choose how to handle its articles:',
+    );
+  }
+
+  String get deletePolicyKeepBookmarkedTitle => _text(
+        zhCn: '仅保留收藏与稍后阅读',
+        zhHant: '僅保留收藏與稍後閱讀',
+        en: 'Keep starred & read-later',
+      );
+
+  String deletePolicyKeepBookmarkedDesc(int bookmarkedCount) => _text(
+        zhCn: bookmarkedCount > 0
+            ? '取消订阅并清理普通文章，保留 $bookmarkedCount 篇收藏/稍后阅读内容及来源名称。'
+            : '取消订阅并清理普通文章，自动保护已收藏或稍后阅读的内容。',
+        zhHant: bookmarkedCount > 0
+            ? '取消訂閱並清理一般文章，保留 $bookmarkedCount 篇收藏/稍後閱讀內容及來源名稱。'
+            : '取消訂閱並清理一般文章，自動保護已收藏或稍後閱讀的內容。',
+        en: bookmarkedCount > 0
+            ? 'Unsubscribe and clear regular posts while preserving $bookmarkedCount starred/read-later items and their source name.'
+            : 'Unsubscribe and clear regular posts while protecting starred and read-later items.',
+      );
+
+  String get deletePolicyKeepAllTitle => _text(
+        zhCn: '取消订阅但保留历史文章',
+        zhHant: '取消訂閱但保留歷史文章',
+        en: 'Unsubscribe & keep all history',
+      );
+
+  String get deletePolicyKeepAllDesc => _text(
+        zhCn: '不再拉取更新，保留全部已缓存文章与来源名称以便日后检索阅读。',
+        zhHant: '不再拉取更新，保留全部已快取文章與來源名稱以便日後檢索閱讀。',
+        en: 'Stop fetching updates while keeping all cached articles and source attribution locally.',
+      );
+
+  String get deletePolicyDeleteAllTitle => _text(
+        zhCn: '彻底删除订阅与全部文章',
+        zhHant: '徹底刪除訂閱與全部文章',
+        en: 'Delete feed & all articles',
+      );
+
+  String get deletePolicyDeleteAllDesc => _text(
+        zhCn: '不可恢复地移除该订阅及全部文章，包括已收藏和稍后阅读内容。',
+        zhHant: '不可恢復地移除該訂閱及全部文章，包含已收藏和稍後閱讀內容。',
+        en: 'Permanently remove this feed and every article, including starred and read-later items.',
+      );
+
+  String get confirmUnsubscribe =>
+      _text(zhCn: '确认退订', zhHant: '確認退訂', en: 'Unsubscribe');
+
+  String get confirmDeleteAll =>
+      _text(zhCn: '彻底删除', zhHant: '徹底刪除', en: 'Delete All');
+
   String get refresh => _text(zhCn: '刷新', zhHant: '重新整理', en: 'Refresh');
   String get edit => _text(zhCn: '编辑', zhHant: '編輯', en: 'Edit');
   String get delete => _text(zhCn: '删除', zhHant: '刪除', en: 'Delete');
@@ -941,6 +1004,24 @@ class AppStrings {
         zhCn: '已删除订阅：$title',
         zhHant: '已刪除訂閱：$title',
         en: 'Deleted source: $title',
+      );
+
+  String removedFeedKeepingBookmarked(String title, int retainedCount) => _text(
+        zhCn: '已退订 $title，保留 $retainedCount 篇收藏/稍后阅读',
+        zhHant: '已退訂 $title，保留 $retainedCount 篇收藏/稍後閱讀',
+        en: 'Unsubscribed from $title, kept $retainedCount bookmarked items',
+      );
+
+  String removedFeedKeepingHistory(String title, int retainedCount) => _text(
+        zhCn: '已退订 $title，保留 $retainedCount 篇历史文章',
+        zhHant: '已退訂 $title，保留 $retainedCount 篇歷史文章',
+        en: 'Unsubscribed from $title, kept $retainedCount archived articles',
+      );
+
+  String removedFeedCompletely(String title) => _text(
+        zhCn: '已彻底删除订阅及文章：$title',
+        zhHant: '已徹底刪除訂閱及文章：$title',
+        en: 'Permanently deleted source & articles: $title',
       );
 
   String get noRefreshableFeeds => _text(

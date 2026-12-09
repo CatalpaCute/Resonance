@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/article.dart';
+import '../models/archived_source.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 import '../models/reading_position.dart';
@@ -139,6 +140,16 @@ class JsonStore {
     Map<String, ArticleReadingPosition> positions,
   ) async {
     await (await _database()).saveReadingPositions(positions);
+  }
+
+  Future<Map<String, ArchivedSourceMeta>> loadArchivedSources() async {
+    return (await _database()).loadArchivedSources();
+  }
+
+  Future<void> saveArchivedSources(
+    Map<String, ArchivedSourceMeta> sources,
+  ) async {
+    await (await _database()).saveArchivedSources(sources);
   }
 
   Future<void> saveChanges({

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../localization/app_strings.dart';
+import '../../models/archived_source.dart';
 import '../../models/feed_source.dart';
 import '../../models/reader_settings.dart';
 import '../../services/subscription_notification_service.dart';
@@ -360,31 +361,223 @@ class _AddSourceViewState extends State<AddSourceView> {
         }
         return;
       case 'delete':
-        final bool? confirmed = await showFluidDialog<bool>(
+        final ({int totalCount, int bookmarkedCount}) stats =
+            widget.controller.articleRemovalStatsForSource(feed.id);
+        final FeedRemovalPolicy? policy =
+            await showFluidDialog<FeedRemovalPolicy>(
           context: context,
           builder: (BuildContext dialogContext) {
-            final AppStrings strings = dialogContext.strings;
-            return AlertDialog(
-              title: Text(strings.deleteSource),
-              content: Text(strings.deleteSourceConfirm(feed.title)),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: Text(strings.cancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: Text(strings.delete),
-                ),
-              ],
+            return _FeedRemovalDialog(
+              feedTitle: feed.title,
+              totalCount: stats.totalCount,
+              bookmarkedCount: stats.bookmarkedCount,
             );
           },
         );
-        if (confirmed == true) {
-          await widget.controller.removeFeed(feed.id);
+        if (policy != null) {
+          await widget.controller.removeFeed(feed.id, policy: policy);
         }
         return;
     }
+  }
+}
+
+class _FeedRemovalDialog extends StatefulWidget {
+  const _FeedRemovalDialog({
+    required this.feedTitle,
+    required this.totalCount,
+    required this.bookmarkedCount,
+  });
+
+  final String feedTitle;
+  final int totalCount;
+  final int bookmarkedCount;
+
+  @override
+  State<_FeedRemovalDialog> createState() => _FeedRemovalDialogState();
+}
+
+class _FeedRemovalDialogState extends State<_FeedRemovalDialog> {
+  FeedRemovalPolicy _selectedPolicy = FeedRemovalPolicy.keepBookmarked;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final AppStrings strings = context.strings;
+    final bool isDestructive = _selectedPolicy == FeedRemovalPolicy.deleteAll;
+
+    return AlertDialog(
+      title: Text(strings.deleteSource),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                strings.deleteSourceOverview(
+                  widget.feedTitle,
+                  widget.totalCount,
+                  widget.bookmarkedCount,
+                ),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: palette.secondaryText,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 14),
+              _FeedRemovalOptionTile(
+                selected: _selectedPolicy == FeedRemovalPolicy.keepBookmarked,
+                title: strings.deletePolicyKeepBookmarkedTitle,
+                description: strings.deletePolicyKeepBookmarkedDesc(
+                  widget.bookmarkedCount,
+                ),
+                destructive: false,
+                onTap: () {
+                  setState(() {
+                    _selectedPolicy = FeedRemovalPolicy.keepBookmarked;
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              _FeedRemovalOptionTile(
+                selected: _selectedPolicy == FeedRemovalPolicy.keepAllArticles,
+                title: strings.deletePolicyKeepAllTitle,
+                description: strings.deletePolicyKeepAllDesc,
+                destructive: false,
+                onTap: () {
+                  setState(() {
+                    _selectedPolicy = FeedRemovalPolicy.keepAllArticles;
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              _FeedRemovalOptionTile(
+                selected: _selectedPolicy == FeedRemovalPolicy.deleteAll,
+                title: strings.deletePolicyDeleteAllTitle,
+                description: strings.deletePolicyDeleteAllDesc,
+                destructive: true,
+                onTap: () {
+                  setState(() {
+                    _selectedPolicy = FeedRemovalPolicy.deleteAll;
+                  });
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(
+          style: isDestructive
+              ? FilledButton.styleFrom(
+                  backgroundColor: theme.colorScheme.error,
+                  foregroundColor: theme.colorScheme.onError,
+                )
+              : null,
+          onPressed: () => Navigator.of(context).pop(_selectedPolicy),
+          child: Text(
+            isDestructive
+                ? strings.confirmDeleteAll
+                : strings.confirmUnsubscribe,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FeedRemovalOptionTile extends StatelessWidget {
+  const _FeedRemovalOptionTile({
+    required this.selected,
+    required this.title,
+    required this.description,
+    required this.destructive,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final String title;
+  final String description;
+  final bool destructive;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final Color activeColor =
+        destructive ? theme.colorScheme.error : palette.accent;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: kFluidMotionFastDuration,
+          curve: kFluidMotionCurve,
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+          decoration: BoxDecoration(
+            color: selected
+                ? activeColor.withValues(alpha: 0.08)
+                : palette.cardBackground,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected
+                  ? activeColor.withValues(alpha: 0.55)
+                  : palette.divider,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  selected
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  size: 18,
+                  color: selected ? activeColor : palette.secondaryText,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: destructive && selected
+                            ? theme.colorScheme.error
+                            : palette.primaryText,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      description,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: palette.secondaryText,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

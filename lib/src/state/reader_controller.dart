@@ -11,6 +11,7 @@ import '../localization/app_language.dart';
 import '../localization/app_strings.dart';
 import '../models/app_route.dart';
 import '../models/article.dart';
+import '../models/archived_source.dart';
 import '../models/auto_refresh.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
@@ -61,7 +62,6 @@ class ReaderController extends ChangeNotifier {
   List<Article> _readonlyArticles = const <Article>[];
   Map<String, FeedSource> _feedsById = <String, FeedSource>{};
   Map<String, Article> _articlesById = <String, Article>{};
-  Set<String> _enabledFeedIds = <String>{};
   Map<String, _SourceStats> _sourceStatsById = <String, _SourceStats>{};
   int _totalUnreadCount = 0;
   int _feedsVersion = 0;
@@ -89,6 +89,8 @@ class ReaderController extends ChangeNotifier {
   final Set<String> _refreshingFeedIds = <String>{};
   Map<String, ArticleReadingPosition> _readingPositions =
       <String, ArticleReadingPosition>{};
+  Map<String, ArchivedSourceMeta> _archivedSources =
+      <String, ArchivedSourceMeta>{};
   bool _syncingPendingAccountState = false;
   Timer? _contentCloudSyncDebounceTimer;
   bool _contentCloudSyncPending = false;
@@ -233,7 +235,8 @@ class ReaderController extends ChangeNotifier {
       case AppRouteId.sources:
       case AppRouteId.sourceDetail:
         items = items.where((Article article) {
-          if (!_enabledFeedIds.contains(article.sourceId)) {
+          final FeedSource? feed = _feedsById[article.sourceId];
+          if (feed != null && !feed.enabled) {
             return false;
           }
           if (_activeSourceId == null) {
@@ -281,6 +284,7 @@ class ReaderController extends ChangeNotifier {
       _setArticles(persisted.articles, dirty: false);
       _setSettings(persisted.settings, dirty: false);
       _readingPositions = await _store.loadReadingPositions();
+      _archivedSources = await _store.loadArchivedSources();
       _clearDirtyFlags();
       await _loadUserState();
       await _syncPendingAccountStateIfNeeded();
@@ -1168,7 +1172,30 @@ class ReaderController extends ChangeNotifier {
     );
   }
 
-  Future<void> removeFeed(String sourceId) async {
+  ({int totalCount, int bookmarkedCount}) articleRemovalStatsForSource(
+    String sourceId,
+  ) {
+    int totalCount = 0;
+    int bookmarkedCount = 0;
+    for (final Article article in _articles) {
+      if (article.sourceId != sourceId) {
+        continue;
+      }
+      totalCount += 1;
+      if (article.starred || article.savedForLater) {
+        bookmarkedCount += 1;
+      }
+    }
+    return (
+      totalCount: totalCount,
+      bookmarkedCount: bookmarkedCount,
+    );
+  }
+
+  Future<void> removeFeed(
+    String sourceId, {
+    FeedRemovalPolicy policy = FeedRemovalPolicy.keepBookmarked,
+  }) async {
     final FeedSource? source = _feedById(sourceId);
     if (source == null) {
       return;
@@ -1176,9 +1203,28 @@ class ReaderController extends ChangeNotifier {
     _setFeeds(
       _feeds.where((FeedSource item) => item.id != sourceId).toList(),
     );
-    _setArticles(_articles
-        .where((Article article) => article.sourceId != sourceId)
-        .toList());
+    final Set<String> removedArticleIds = <String>{};
+    int retainedFromSource = 0;
+    final List<Article> nextArticles = <Article>[];
+    for (final Article article in _articles) {
+      if (article.sourceId != sourceId) {
+        nextArticles.add(article);
+        continue;
+      }
+      final bool keep = switch (policy) {
+        FeedRemovalPolicy.keepBookmarked =>
+          article.starred || article.savedForLater,
+        FeedRemovalPolicy.keepAllArticles => true,
+        FeedRemovalPolicy.deleteAll => false,
+      };
+      if (keep) {
+        nextArticles.add(article);
+        retainedFromSource += 1;
+      } else {
+        removedArticleIds.add(article.id);
+      }
+    }
+    _setArticles(nextArticles);
     if (_activeSourceId == sourceId) {
       _activeSourceId = _feeds.isNotEmpty ? _feeds.first.id : null;
     }
@@ -1187,8 +1233,48 @@ class ReaderController extends ChangeNotifier {
       _selectedArticleId = null;
     }
     await _persistAll();
+
+    if (removedArticleIds.isNotEmpty) {
+      bool positionsChanged = false;
+      for (final String articleId in removedArticleIds) {
+        if (_readingPositions.remove(articleId) != null) {
+          positionsChanged = true;
+        }
+      }
+      if (positionsChanged) {
+        await _store.saveReadingPositions(_readingPositions);
+      }
+    }
+
+    if (retainedFromSource > 0) {
+      _archivedSources[source.id] = ArchivedSourceMeta(
+        id: source.id,
+        title: source.title,
+        iconUrl: source.iconUrl,
+      );
+      await _store.saveArchivedSources(_archivedSources);
+    } else if (_archivedSources.remove(source.id) != null) {
+      await _store.saveArchivedSources(_archivedSources);
+    }
+
     _markContentChangedForAutoSync();
-    _statusMessage = _strings.removedFeed(source.title);
+    _statusMessage = switch (policy) {
+      FeedRemovalPolicy.keepBookmarked => retainedFromSource > 0
+          ? _strings.removedFeedKeepingBookmarked(
+              source.title,
+              retainedFromSource,
+            )
+          : _strings.removedFeed(source.title),
+      FeedRemovalPolicy.keepAllArticles => retainedFromSource > 0
+          ? _strings.removedFeedKeepingHistory(
+              source.title,
+              retainedFromSource,
+            )
+          : _strings.removedFeed(source.title),
+      FeedRemovalPolicy.deleteAll => _strings.removedFeedCompletely(
+          source.title,
+        ),
+    };
     notifyListeners();
   }
 
@@ -1419,7 +1505,9 @@ class ReaderController extends ChangeNotifier {
   }
 
   String sourceTitleForArticle(Article article) {
-    return _feedById(article.sourceId)?.title ?? _strings.unknownSource;
+    return _feedById(article.sourceId)?.title ??
+        _archivedSources[article.sourceId]?.title ??
+        _strings.unknownSource;
   }
 
   Article? articleForId(String articleId) => _articleById(articleId);
@@ -1427,7 +1515,8 @@ class ReaderController extends ChangeNotifier {
   FeedSource? feedForId(String feedId) => _feedById(feedId);
 
   String? sourceIconForArticle(Article article) {
-    return _feedById(article.sourceId)?.iconUrl;
+    return _feedById(article.sourceId)?.iconUrl ??
+        _archivedSources[article.sourceId]?.iconUrl;
   }
 
   DateTime? lastSyncedAtForSource(String? sourceId) {
@@ -1534,10 +1623,6 @@ class ReaderController extends ChangeNotifier {
     _readonlyArticles = List<Article>.unmodifiable(_articles);
     _feedsById = Map<String, FeedSource>.unmodifiable(<String, FeedSource>{
       for (final FeedSource source in _feeds) source.id: source,
-    });
-    _enabledFeedIds = Set<String>.unmodifiable(<String>{
-      for (final FeedSource source in _feeds)
-        if (source.enabled) source.id,
     });
     _articlesById = Map<String, Article>.unmodifiable(<String, Article>{
       for (final Article article in _articles) article.id: article,

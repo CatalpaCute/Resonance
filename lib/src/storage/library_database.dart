@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../models/article.dart';
+import '../models/archived_source.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 import '../models/reading_position.dart';
@@ -113,6 +114,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   static const Duration _autoRefreshAttemptTimeout = Duration(minutes: 10);
   static const String _readingPositionsKey = 'reading_positions_v1';
   static const int _maxStoredReadingPositions = 500;
+  static const String _archivedSourcesKey = 'archived_sources_v1';
 
   static LibraryDatabase openAt(String databasePath) {
     return LibraryDatabase(
@@ -243,6 +245,50 @@ class LibraryDatabase extends _$LibraryDatabase {
     await into(storageMetadata).insertOnConflictUpdate(
       StorageMetadataCompanion.insert(
         key: _readingPositionsKey,
+        value: jsonEncode(encoded),
+      ),
+    );
+  }
+
+  Future<Map<String, ArchivedSourceMeta>> loadArchivedSources() async {
+    final StorageMetadataRow? row = await (select(storageMetadata)
+          ..where(
+            (StorageMetadata table) => table.key.equals(_archivedSourcesKey),
+          ))
+        .getSingleOrNull();
+    if (row == null) {
+      return <String, ArchivedSourceMeta>{};
+    }
+    try {
+      final Object? decoded = jsonDecode(row.value);
+      if (decoded is! Map<String, dynamic>) {
+        return <String, ArchivedSourceMeta>{};
+      }
+      final Map<String, ArchivedSourceMeta> result =
+          <String, ArchivedSourceMeta>{};
+      for (final MapEntry<String, dynamic> entry in decoded.entries) {
+        final ArchivedSourceMeta? parsed =
+            ArchivedSourceMeta.fromJson(entry.key, entry.value);
+        if (parsed != null) {
+          result[entry.key] = parsed;
+        }
+      }
+      return result;
+    } on FormatException {
+      return <String, ArchivedSourceMeta>{};
+    }
+  }
+
+  Future<void> saveArchivedSources(
+    Map<String, ArchivedSourceMeta> sources,
+  ) async {
+    final Map<String, dynamic> encoded = <String, dynamic>{
+      for (final MapEntry<String, ArchivedSourceMeta> entry in sources.entries)
+        entry.key: entry.value.toJson(),
+    };
+    await into(storageMetadata).insertOnConflictUpdate(
+      StorageMetadataCompanion.insert(
+        key: _archivedSourcesKey,
         value: jsonEncode(encoded),
       ),
     );
