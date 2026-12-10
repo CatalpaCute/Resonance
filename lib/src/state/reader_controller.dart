@@ -14,6 +14,7 @@ import '../models/article.dart';
 import '../models/auto_refresh.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
+import '../models/recommended_feed.dart';
 import '../models/user_profile.dart';
 import '../services/auto_refresh_engine.dart';
 import '../services/cloud_service_router.dart';
@@ -102,6 +103,8 @@ class ReaderController extends ChangeNotifier {
   bool get showOnlyUnread => _showOnlyUnread;
   bool get isReady => _isReady;
   bool get isBusy => _isBusy;
+  bool get isFirstLaunchEmptyLibrary =>
+      _isReady && _feeds.isEmpty && _articles.isEmpty;
   bool get compactReaderOpen => _compactReaderOpen;
   double get articleListPaneWidth => _articleListPaneWidth;
   bool get isSignedIn => _currentUserSession.isSignedIn;
@@ -994,6 +997,136 @@ class ReaderController extends ChangeNotifier {
   void setArticleListPaneWidth(double width) {
     _articleListPaneWidth = width.clamp(280, 520);
     notifyListeners();
+  }
+
+  bool isFeedUrlSubscribed(String rawUrl) {
+    final String normalizedUrl = _normalizeInputUrl(rawUrl);
+    if (normalizedUrl.isEmpty) {
+      return false;
+    }
+    return _feeds.any((FeedSource source) => source.url == normalizedUrl);
+  }
+
+  Future<bool> quickAddFeedFromOnboarding({
+    required String url,
+    String? title,
+  }) async {
+    final String normalizedUrl = _normalizeInputUrl(url);
+    if (normalizedUrl.isEmpty) {
+      _errorMessage = _strings.enterFeedAddress;
+      notifyListeners();
+      return false;
+    }
+    if (_feeds.any((FeedSource source) => source.url == normalizedUrl)) {
+      _errorMessage = _strings.duplicateFeedAddress;
+      notifyListeners();
+      return false;
+    }
+
+    bool succeeded = false;
+    await _runBusy(
+      _strings.addingSubscription,
+      () async {
+        final ParsedFeedResult parsed =
+            await _rssService.fetchFeed(normalizedUrl);
+        final FeedSource source = FeedSource(
+          id: _makeId('feed'),
+          title: (title?.trim().isNotEmpty ?? false)
+              ? title!.trim()
+              : parsed.title,
+          url: normalizedUrl,
+          siteUrl: parsed.siteUrl,
+          iconUrl: parsed.iconUrl,
+          enabled: true,
+          autoRefreshEnabled: false,
+          notificationEnabled: false,
+          autoRefreshIntervalMinutes: kDefaultAutoRefreshIntervalMinutes,
+          lastFetchedAt: DateTime.now(),
+        );
+        _setFeeds(<FeedSource>[source, ..._feeds]);
+        _mergeArticlesForSource(source, parsed.articles);
+        _activeSourceId = null;
+        _currentRoute = AppRouteId.allArticles;
+        await _persistAll();
+        _markContentChangedForAutoSync();
+        _statusMessage = _strings.addedFeed(source.title);
+        succeeded = true;
+      },
+    );
+    return succeeded;
+  }
+
+  Future<int> addRecommendedFeeds(
+    List<RecommendedFeed> picks, {
+    bool navigateToReading = true,
+  }) async {
+    final List<RecommendedFeed> candidates = <RecommendedFeed>[];
+    final Set<String> seenUrls =
+        _feeds.map((FeedSource source) => source.url).toSet();
+    for (final RecommendedFeed pick in picks) {
+      final String normalizedUrl = _normalizeInputUrl(pick.url);
+      if (normalizedUrl.isNotEmpty && seenUrls.add(normalizedUrl)) {
+        candidates.add(pick);
+      }
+    }
+    if (candidates.isEmpty) {
+      _statusMessage = _strings.recommendedFeedsAlreadySubscribed;
+      notifyListeners();
+      return 0;
+    }
+
+    int addedCount = 0;
+    int failedCount = 0;
+
+    await _runBusy(
+      _strings.addingRecommendedFeeds(candidates.length),
+      () async {
+        final List<FeedSource> addedSources = <FeedSource>[];
+        for (final RecommendedFeed pick in candidates) {
+          final String normalizedUrl = _normalizeInputUrl(pick.url);
+          try {
+            final ParsedFeedResult parsed =
+                await _rssService.fetchFeed(normalizedUrl);
+            final FeedSource source = FeedSource(
+              id: _makeId('feed'),
+              title: pick.title.trim().isNotEmpty
+                  ? pick.title.trim()
+                  : parsed.title,
+              url: normalizedUrl,
+              siteUrl: parsed.siteUrl ?? pick.siteUrl,
+              iconUrl: parsed.iconUrl,
+              enabled: true,
+              autoRefreshEnabled: false,
+              notificationEnabled: false,
+              autoRefreshIntervalMinutes: kDefaultAutoRefreshIntervalMinutes,
+              lastFetchedAt: DateTime.now(),
+            );
+            addedSources.add(source);
+            _setFeeds(<FeedSource>[source, ..._feeds]);
+            _mergeArticlesForSource(source, parsed.articles);
+            addedCount += 1;
+          } on Object {
+            failedCount += 1;
+          }
+        }
+
+        if (addedSources.isNotEmpty) {
+          _activeSourceId = null;
+          if (navigateToReading) {
+            _currentRoute = AppRouteId.allArticles;
+          }
+          await _persistAll();
+          _markContentChangedForAutoSync();
+          _statusMessage = failedCount > 0
+              ? _strings.addedRecommendedFeedsPartial(addedCount, failedCount)
+              : _strings.addedRecommendedFeeds(addedCount);
+        } else {
+          _errorMessage = _strings.addedRecommendedFeedsFailed;
+        }
+      },
+    );
+
+    return addedCount;
   }
 
   Future<void> addFeed({

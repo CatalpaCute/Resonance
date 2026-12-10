@@ -13,6 +13,7 @@ import '../widgets/feed_editor_dialog.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/motion.dart';
 import '../widgets/network_image_box.dart';
+import '../widgets/onboarding_welcome_panel.dart';
 
 class AddSourceView extends StatefulWidget {
   const AddSourceView({
@@ -226,6 +227,17 @@ class _AddSourceViewState extends State<AddSourceView> {
                 ],
               );
             },
+          ),
+        ),
+        SizedBox(height: compact ? 14 : 18),
+        GlassCard(
+          padding: contentPadding,
+          radius: compact ? 16 : 18,
+          surface: surface,
+          child: RecommendedFeedsDiscoverySection(
+            controller: widget.controller,
+            compact: compact,
+            navigateToReadingOnSubscribe: false,
           ),
         ),
       ],

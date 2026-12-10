@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../models/app_route.dart';
 import '../models/article.dart';
 import '../models/reader_settings.dart';
+import '../models/recommended_feed.dart';
 import 'app_language.dart';
 
 class AppBrand {
@@ -694,6 +695,98 @@ class AppStrings {
         zhCn: '先添加订阅源，或者放宽当前筛选条件。',
         zhHant: '先添加訂閱源，或放寬目前的篩選條件。',
         en: 'Add a subscription first, or loosen the current filters.',
+      );
+  String get onboardingTitle => _text(
+        zhCn: '开始你的安静阅读',
+        zhHant: '開始你的安靜閱讀',
+        en: 'Begin your quiet reading',
+      );
+  String get onboardingSubtitle => _text(
+        zhCn: '添加你常看的网站或订阅地址、导入 OPML，或者从下方精选订阅中挑几个立刻体验。',
+        zhHant: '加入你常看的網站或訂閱地址、匯入 OPML，或者從下方精選訂閱中挑幾個立刻體驗。',
+        en: 'Add a favorite website or feed URL, import an OPML file, or pick a few curated feeds below to start reading right away.',
+      );
+  String get onboardingQuickAddHint => _text(
+        zhCn: '输入网站或 RSS/Atom 地址，例如 https://sspai.com/feed',
+        zhHant: '輸入網站或 RSS/Atom 地址，例如 https://sspai.com/feed',
+        en: 'Paste a website or RSS/Atom URL, e.g. https://github.blog/feed/',
+      );
+  String get onboardingAddWebsiteAction => _text(
+        zhCn: '添加并开始阅读',
+        zhHant: '新增並開始閱讀',
+        en: 'Add & Read',
+      );
+  String get onboardingImportOpmlAction => _text(
+        zhCn: '导入 OPML / 管理订阅',
+        zhHant: '匯入 OPML / 管理訂閱',
+        en: 'Import OPML / Manage Feeds',
+      );
+  String get onboardingLocalFirstNote => _text(
+        zhCn: '本地优先，无需登录即可使用；官方云与 WebDAV 同步可随时在设置中按需开启。',
+        zhHant: '本地優先，無需登入即可使用；官方雲與 WebDAV 同步可隨時在設定中按需開啟。',
+        en: 'Local-first and ready without an account. Cloud sync and WebDAV are optional and can be enabled anytime in Settings.',
+      );
+  String get recommendedFeedsTitle => _text(
+        zhCn: '精选推荐订阅',
+        zhHant: '精選推薦訂閱',
+        en: 'Curated Starter Feeds',
+      );
+  String get recommendedFeedsSubtitle => _text(
+        zhCn: '挑选几个感兴趣的内容源，一键订阅即可开始体验阅读器。',
+        zhHant: '挑選幾個感興趣的內容源，一鍵訂閱即可開始體驗閱讀器。',
+        en: 'Pick a few feeds that interest you and subscribe in one click.',
+      );
+  String get recommendedCategoryAll =>
+      _text(zhCn: '全部', zhHant: '全部', en: 'All');
+  String recommendedCategoryLabel(RecommendedFeedCategory category) {
+    switch (category) {
+      case RecommendedFeedCategory.techAndDev:
+        return _text(zhCn: '科技与开发', zhHant: '科技與開發', en: 'Tech & Dev');
+      case RecommendedFeedCategory.essaysAndCulture:
+        return _text(zhCn: '深度与文化', zhHant: '深度與文化', en: 'Essays & Culture');
+      case RecommendedFeedCategory.designAndProduct:
+        return _text(zhCn: '设计与产品', zhHant: '設計與產品', en: 'Design & Product');
+      case RecommendedFeedCategory.openSource:
+        return _text(zhCn: '开源与工程', zhHant: '開源與工程', en: 'Open Source');
+    }
+  }
+
+  String get recommendedFeedSubscribed =>
+      _text(zhCn: '已订阅', zhHant: '已訂閱', en: 'Subscribed');
+  String recommendedFeedDescription(RecommendedFeed feed) => _text(
+        zhCn: feed.descriptionZhCn,
+        zhHant: feed.descriptionZhHant,
+        en: feed.descriptionEn,
+      );
+  String subscribeSelectedFeedsAction(int count) => _text(
+        zhCn: count > 0 ? '一键订阅所选（$count）' : '选择订阅源开始体验',
+        zhHant: count > 0 ? '一鍵訂閱所選（$count）' : '選擇訂閱源開始體驗',
+        en: count > 0 ? 'Subscribe Selected ($count)' : 'Select feeds to try',
+      );
+  String addingRecommendedFeeds(int count) => _text(
+        zhCn: '正在订阅 $count 个推荐源...',
+        zhHant: '正在訂閱 $count 個推薦源...',
+        en: 'Subscribing to $count recommended feeds...',
+      );
+  String addedRecommendedFeeds(int count) => _text(
+        zhCn: '已成功订阅 $count 个推荐源',
+        zhHant: '已成功訂閱 $count 個推薦源',
+        en: 'Subscribed to $count recommended feeds',
+      );
+  String addedRecommendedFeedsPartial(int addedCount, int failedCount) => _text(
+        zhCn: '已订阅 $addedCount 个推荐源，另有 $failedCount 个暂时无法访问',
+        zhHant: '已訂閱 $addedCount 個推薦源，另有 $failedCount 個暫時無法存取',
+        en: 'Subscribed to $addedCount feeds ($failedCount could not be reached right now)',
+      );
+  String get addedRecommendedFeedsFailed => _text(
+        zhCn: '所选推荐源暂时无法访问，请检查网络或稍后重试。',
+        zhHant: '所選推薦源暫時無法存取，請檢查網路或稍後重試。',
+        en: 'Could not reach the selected feeds right now. Check your connection and try again.',
+      );
+  String get recommendedFeedsAlreadySubscribed => _text(
+        zhCn: '所选推荐源已在你的订阅列表中。',
+        zhHant: '所選推薦源已在你的訂閱列表中。',
+        en: 'Selected feeds are already in your subscriptions.',
       );
 
   String starAction(bool value) => value
