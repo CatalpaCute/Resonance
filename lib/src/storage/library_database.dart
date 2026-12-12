@@ -117,14 +117,17 @@ class StorageMetadata extends Table {
   tables: <Type>[FeedSources, Articles, ReaderSettingsRows, StorageMetadata],
 )
 class LibraryDatabase extends _$LibraryDatabase {
-  LibraryDatabase(super.e);
+  LibraryDatabase(super.e, {this.onMigration});
+
+  final void Function()? onMigration;
 
   static const String _settingsKey = 'reader_settings';
   static const String _legacyImportKey = 'legacy_json_import_v1';
   static const String _autoRefreshAttemptPrefix = 'auto_refresh_attempt:';
   static const Duration _autoRefreshAttemptTimeout = Duration(minutes: 10);
 
-  static LibraryDatabase openAt(String databasePath) {
+  static LibraryDatabase openAt(String databasePath,
+      {void Function()? onMigration}) {
     return LibraryDatabase(
       driftDatabase(
         name: 'resonance_library',
@@ -137,6 +140,7 @@ class LibraryDatabase extends _$LibraryDatabase {
           },
         ),
       ),
+      onMigration: onMigration,
     );
   }
 
@@ -147,6 +151,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (Migrator migrator, int from, int to) async {
       if (from > to) throw StateError('Unsupported library version $from.');
+      onMigration?.call();
       // Two pre-release v2 builds shipped different subsets of these columns.
       await transaction(() async {
         final feedColumns = await _columnNames('feed_sources');

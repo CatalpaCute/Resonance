@@ -66,7 +66,12 @@ class AutoRefreshEngine {
   }
 
   Future<({List<FeedSource> feeds, ReaderSettings settings})>
-  loadRefreshSchedule() => _store.loadRefreshSchedule();
+  loadRefreshSchedule() async {
+    if (await _store.recoveryRequired) {
+      throw StateError('Library recovery is required.');
+    }
+    return _store.loadRefreshSchedule();
+  }
 
   DateTime? nextRefreshAt({
     required ReaderSettings settings,
