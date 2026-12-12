@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:rsstool/src/models/article.dart';
+import 'package:rsstool/src/models/feed_refresh.dart';
 import 'package:rsstool/src/models/feed_source.dart';
 import 'package:rsstool/src/models/reader_settings.dart';
 import 'package:rsstool/src/services/cloud_service_router.dart';
@@ -134,14 +135,16 @@ void main() {
       await seed();
       final original = controller.feeds.first;
       await refresh(original, [article(100)]);
-      await background.writeFeed(feed('new'));
-      await background.writeFeed(
+      await background.addSubscriptions([feed('new')], const {}, prepend: true);
+      await background.editSubscription(
+        original,
         original.copyWith(notificationEnabled: true),
-        original: original,
+        null,
       );
       await background.updateSettings(
         (settings) => settings.copyWith(themeId: 'other'),
       );
+      await controller.applyRefreshPreset(180);
       await controller.setDesktopSidebarCollapsed(true);
       await controller.moveFeed(0, 2);
       await controller.updateFeed(
@@ -159,6 +162,7 @@ void main() {
       expect(snapshot.feeds.last.siteUrl, 'https://example.com/new');
       expect(snapshot.feeds.last.lastFetchedAt, fetchedAt);
       expect(snapshot.settings.themeId, 'other');
+      expect(snapshot.settings.globalAutoRefreshIntervalMinutes, 180);
       expect(snapshot.settings.desktopSidebarCollapsed, isTrue);
       expect(snapshot.articles, hasLength(101));
       await controller.removeFeed('other');
@@ -188,13 +192,16 @@ void main() {
     await seed();
     final original = controller.feeds.last;
     await expectLater(
-      background.writeFeed(
-        original.copyWith(
-          url: 'https://example.com/test.xml',
-          lastFetchedAt: fetchedAt,
-        ),
-        original: original,
-        fetchedArticles: [article(0).copyWith(sourceId: original.id)],
+      background.editSubscription(
+        original,
+        original.copyWith(url: 'https://example.com/test.xml'),
+        FeedRefresh((
+          source: original,
+          fetchedTitle: original.title,
+          fetchedIconUrl: null,
+          fetchedSiteUrl: null,
+          articles: [article(0).copyWith(sourceId: original.id)],
+        )),
       ),
       throwsStateError,
     );
@@ -264,6 +271,26 @@ void main() {
       expect(controller.settings.themeId, ReaderSettings.defaults.themeId);
     },
   );
+
+  test('recovery blocks late worker results and retry writes', () async {
+    await seed();
+    final source = (await background.loadRefreshSchedule()).feeds.first;
+    await store.enterRecovery();
+    final result = await background.commitRefreshes([
+      FeedRefresh((
+        source: source,
+        fetchedTitle: null,
+        fetchedSiteUrl: null,
+        fetchedIconUrl: null,
+        articles: [article(100)],
+      )),
+    ], fetchedAt: fetchedAt);
+    expect(result.updatedSources, isEmpty);
+    expect(await background.recordRefreshFailure(source), isNull);
+    final snapshot = await background.load();
+    expect(snapshot.articles, hasLength(100));
+    expect(snapshot.feeds.first.sync.lastCheckedAt, isNull);
+  });
 
   testWidgets(
     'the recovery screen replaces the workspace and displays the error',
@@ -343,13 +370,13 @@ void main() {
 
 class _TestRssService extends RssService {
   @override
-  Future<ParsedFeedResult> fetchFeed(String rawUrl) async => ParsedFeedResult(
+  Future<ParsedFeedResult> fetchSubscription(FeedSource source) async => ParsedFeedResult(
     title: 'Added',
-    url: rawUrl,
+    url: source.url,
     articles: [
       ParsedArticleDraft(
         title: 'Added article',
-        url: '$rawUrl/article',
+        url: '${source.url}/article',
         publishedAt: DateTime.utc(2026),
       ),
     ],
