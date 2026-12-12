@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -87,11 +89,15 @@ Future<void> main() async {
     ),
     rssService: RssService(),
   );
-  await controller.initialize();
+  void startServicesWhenReady() {
+    if (!controller.isReady) return;
+    controller.removeListener(startServicesWhenReady);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_initializePlatformServices(controller));
+    });
+  }
 
+  controller.addListener(startServicesWhenReady);
   runApp(ReaderApp(controller: controller));
-
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    _initializePlatformServices(controller);
-  });
+  unawaited(controller.initialize());
 }

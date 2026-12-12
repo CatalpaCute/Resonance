@@ -9,7 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../localization/app_strings.dart';
 import '../../models/article.dart';
+import '../../models/full_text_cache.dart';
 import '../../models/reader_settings.dart';
+import '../../models/reading_position.dart';
 import '../../state/reader_controller.dart';
 import '../../theme/app_dimens.dart';
 import '../../theme/app_theme.dart';
@@ -92,6 +94,13 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
   static const double _bottomBarBaseHeight = 58;
 
   final ScrollController _scrollController = ScrollController();
+  late final _ArticleReadingSessionCoordinator _session =
+      _ArticleReadingSessionCoordinator(
+    scrollController: _scrollController,
+    controller: widget.controller,
+    isMounted: () => mounted,
+    onSyncProgress: _syncProgress,
+  );
   bool _bottomBarVisible = true;
   double _lastScrollOffset = 0;
   ReaderProgressEstimate _progress = const ReaderProgressEstimate(
@@ -106,6 +115,7 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
     super.initState();
     _progress = _initialProgressFor(widget.article);
     _scrollController.addListener(_syncProgress);
+    _session.attachArticle(widget.article);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _syncProgress();
@@ -120,20 +130,15 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
       _progress = _initialProgressFor(widget.article);
       _bottomBarVisible = true;
       _lastScrollOffset = 0;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
-        }
-        if (_scrollController.hasClients) {
-          _scrollController.jumpTo(0);
-        }
-        _syncProgress();
-      });
+      _session.attachArticle(widget.article);
+    } else {
+      _session.syncReadBehavior(widget.article);
     }
   }
 
   @override
   void dispose() {
+    _session.dispose();
     _scrollController.removeListener(_syncProgress);
     _scrollController.dispose();
     super.dispose();
@@ -161,15 +166,31 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
     }
 
     final String sourceTitle = widget.controller.sourceTitleForArticle(article);
-    final int readMinutes = _estimatedReadMinutes(article);
+    final CachedFullText? activeFullText =
+        widget.controller.activeFullTextFor(article.id);
+    final bool isExtractingFullText =
+        widget.controller.isExtractingFullText(article.id);
+    final bool hasCachedFullText =
+        widget.controller.hasCachedFullText(article.id);
+    final String? fullTextError =
+        widget.controller.fullTextErrorFor(article.id);
+    final int readMinutes = _estimatedReadMinutes(
+      article,
+      overrideText: activeFullText?.contentText,
+    );
     final double bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final double bottomBarHeight = _bottomBarBaseHeight + bottomInset;
 
     final Widget reader = Stack(
       children: <Widget>[
         Positioned.fill(
-          child: SingleChildScrollView(
-            controller: _scrollController,
+          child: NotificationListener<UserScrollNotification>(
+            onNotification: (UserScrollNotification _) {
+              _session.markUserScrolled();
+              return false;
+            },
+            child: SingleChildScrollView(
+              controller: _scrollController,
             padding: EdgeInsets.fromLTRB(
               20,
               22,
@@ -202,6 +223,24 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
                       publishedAt: article.publishedAt,
                       readingTime: strings.estimatedReadingTime(readMinutes),
                     ),
+                    if (activeFullText != null ||
+                        fullTextError != null) ...<Widget>[
+                      const SizedBox(height: 16),
+                      _FullTextStatusStrip(
+                        viewingFullText: activeFullText != null,
+                        errorMessage: fullTextError,
+                        isExtracting: isExtractingFullText,
+                        onSwitchToOriginal: () => widget.controller
+                            .useOriginalContentForArticle(article.id),
+                        onRefresh: () => widget.controller
+                            .extractFullTextForArticle(
+                          article,
+                          forceRefresh: true,
+                        ),
+                        onDismissError: () => widget.controller
+                            .dismissFullTextError(article.id),
+                      ),
+                    ],
                     const SizedBox(height: 24),
                     _ReaderContent(
                       article: article,
@@ -212,6 +251,8 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
                       lineHeight: widget.controller.settings.readerLineHeight,
                       strings: strings,
                       onOpenUrl: widget.onOpenOriginal,
+                      overrideHtml: activeFullText?.contentHtml,
+                      overrideText: activeFullText?.contentText,
                       onCompleteReadLater: widget.showReadLaterDone
                           ? () => widget.controller
                               .completeReadLaterArticle(article)
@@ -226,6 +267,7 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
                 ),
               ),
             ),
+          ),
           ),
         ),
         Positioned(
@@ -249,6 +291,11 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
                   blurEnabled: widget.controller.settings.blurEffectsEnabled,
                   baseColor: palette.shellBackground,
                   bottomInset: bottomInset,
+                  viewingFullText: activeFullText != null,
+                  hasCachedFullText: hasCachedFullText,
+                  isExtractingFullText: isExtractingFullText,
+                  onToggleFullText: () =>
+                      widget.controller.toggleFullTextForArticle(article),
                   onReadToggle: () => widget.controller.toggleReadState(article),
                   onStarToggle: () => widget.controller.toggleStarred(article),
                   onReadLaterToggle: () =>
@@ -279,9 +326,14 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
   }
 
   ReaderProgressEstimate _initialProgressFor(Article? article) {
+    final String? overrideText = article == null
+        ? null
+        : widget.controller.activeFullTextFor(article.id)?.contentText;
     return estimateReaderProgress(
       totalCharacters:
-          article == null ? 0 : _readableCharacterCount(article.readerText),
+          article == null
+              ? 0
+              : _readableCharacterCount(overrideText ?? article.readerText),
       scrollOffset: 0,
       maxScrollExtent: 1,
     );
@@ -289,8 +341,13 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
 
   void _syncProgress() {
     final Article? article = widget.article;
+    final String? overrideText = article == null
+        ? null
+        : widget.controller.activeFullTextFor(article.id)?.contentText;
     final int totalCharacters =
-        article == null ? 0 : _readableCharacterCount(article.readerText);
+        article == null
+            ? 0
+            : _readableCharacterCount(overrideText ?? article.readerText);
     final double offset =
         _scrollController.hasClients ? _scrollController.offset : 0;
     final double maxScrollExtent = _scrollController.hasClients
@@ -300,6 +357,12 @@ class _MobileArticleReaderState extends State<_MobileArticleReader> {
       totalCharacters: totalCharacters,
       scrollOffset: offset,
       maxScrollExtent: maxScrollExtent,
+    );
+    _session.onScrollProgress(
+      article: article,
+      scrollOffset: offset,
+      maxScrollExtent: maxScrollExtent,
+      progress: next,
     );
     bool nextBottomBarVisible = _bottomBarVisible;
     if (_scrollController.hasClients) {
@@ -352,6 +415,13 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
   static const double _toolbarHeight = 76;
 
   final ScrollController _scrollController = ScrollController();
+  late final _ArticleReadingSessionCoordinator _session =
+      _ArticleReadingSessionCoordinator(
+    scrollController: _scrollController,
+    controller: widget.controller,
+    isMounted: () => mounted,
+    onSyncProgress: _syncProgress,
+  );
   final ValueNotifier<String?> _hoveredLinkUrl = ValueNotifier<String?>(null);
   ReaderProgressEstimate _progress = const ReaderProgressEstimate(
     currentCharacters: 0,
@@ -365,6 +435,7 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
     super.initState();
     _progress = _initialProgressFor(widget.article);
     _scrollController.addListener(_syncProgress);
+    _session.attachArticle(widget.article);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _syncProgress();
@@ -378,20 +449,15 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
     if (oldWidget.article?.id != widget.article?.id) {
       _progress = _initialProgressFor(widget.article);
       _hoveredLinkUrl.value = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
-        }
-        if (_scrollController.hasClients) {
-          _scrollController.jumpTo(0);
-        }
-        _syncProgress();
-      });
+      _session.attachArticle(widget.article);
+    } else {
+      _session.syncReadBehavior(widget.article);
     }
   }
 
   @override
   void dispose() {
+    _session.dispose();
     _scrollController.removeListener(_syncProgress);
     _scrollController.dispose();
     _hoveredLinkUrl.dispose();
@@ -420,7 +486,18 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
     }
 
     final String sourceTitle = widget.controller.sourceTitleForArticle(article);
-    final int readMinutes = _estimatedReadMinutes(article);
+    final CachedFullText? activeFullText =
+        widget.controller.activeFullTextFor(article.id);
+    final bool isExtractingFullText =
+        widget.controller.isExtractingFullText(article.id);
+    final bool hasCachedFullText =
+        widget.controller.hasCachedFullText(article.id);
+    final String? fullTextError =
+        widget.controller.fullTextErrorFor(article.id);
+    final int readMinutes = _estimatedReadMinutes(
+      article,
+      overrideText: activeFullText?.contentText,
+    );
     final Color toolbarBaseColor =
         widget.controller.settings.desktopContentSurfaceMode ==
                 DesktopContentSurfaceMode.flat
@@ -442,9 +519,14 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
               child: ScrollConfiguration(
                 behavior: ScrollConfiguration.of(context)
                     .copyWith(scrollbars: false),
-                child: SingleChildScrollView(
-                  physics: DesktopSmoothScroll.physics,
-                  controller: _scrollController,
+                child: NotificationListener<UserScrollNotification>(
+                  onNotification: (UserScrollNotification _) {
+                    _session.markUserScrolled();
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    physics: DesktopSmoothScroll.physics,
+                    controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(
                     34,
                     _toolbarHeight + 36,
@@ -483,6 +565,24 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
                             readingTime:
                                 strings.estimatedReadingTime(readMinutes),
                           ),
+                          if (activeFullText != null ||
+                              fullTextError != null) ...<Widget>[
+                            const SizedBox(height: 18),
+                            _FullTextStatusStrip(
+                              viewingFullText: activeFullText != null,
+                              errorMessage: fullTextError,
+                              isExtracting: isExtractingFullText,
+                              onSwitchToOriginal: () => widget.controller
+                                  .useOriginalContentForArticle(article.id),
+                              onRefresh: () => widget.controller
+                                  .extractFullTextForArticle(
+                                article,
+                                forceRefresh: true,
+                              ),
+                              onDismissError: () => widget.controller
+                                  .dismissFullTextError(article.id),
+                            ),
+                          ],
                           const SizedBox(height: 26),
                           _ReaderContent(
                             article: article,
@@ -495,6 +595,8 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
                                 widget.controller.settings.readerLineHeight,
                             strings: strings,
                             onOpenUrl: widget.onOpenOriginal,
+                            overrideHtml: activeFullText?.contentHtml,
+                            overrideText: activeFullText?.contentText,
                             onHoverUrl: (String? url) {
                               if (_hoveredLinkUrl.value != url) {
                                 _hoveredLinkUrl.value = url;
@@ -515,6 +617,7 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
                     ),
                   ),
                 ),
+                ),
               ),
             ),
           ),
@@ -533,6 +636,11 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
             onBack: widget.onBack,
             focusMode: widget.focusMode,
             onToggleFocusMode: widget.onToggleFocusMode,
+            viewingFullText: activeFullText != null,
+            hasCachedFullText: hasCachedFullText,
+            isExtractingFullText: isExtractingFullText,
+            onToggleFullText: () =>
+                widget.controller.toggleFullTextForArticle(article),
             onReadToggle: () => widget.controller.toggleReadState(article),
             onStarToggle: () => widget.controller.toggleStarred(article),
             onReadLaterToggle: () =>
@@ -570,9 +678,14 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
   }
 
   ReaderProgressEstimate _initialProgressFor(Article? article) {
+    final String? overrideText = article == null
+        ? null
+        : widget.controller.activeFullTextFor(article.id)?.contentText;
     return estimateReaderProgress(
       totalCharacters:
-          article == null ? 0 : _readableCharacterCount(article.readerText),
+          article == null
+              ? 0
+              : _readableCharacterCount(overrideText ?? article.readerText),
       scrollOffset: 0,
       maxScrollExtent: 1,
     );
@@ -580,8 +693,13 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
 
   void _syncProgress() {
     final Article? article = widget.article;
+    final String? overrideText = article == null
+        ? null
+        : widget.controller.activeFullTextFor(article.id)?.contentText;
     final int totalCharacters =
-        article == null ? 0 : _readableCharacterCount(article.readerText);
+        article == null
+            ? 0
+            : _readableCharacterCount(overrideText ?? article.readerText);
     final double offset =
         _scrollController.hasClients ? _scrollController.offset : 0;
     final double maxScrollExtent = _scrollController.hasClients
@@ -592,11 +710,244 @@ class _DesktopArticleReaderState extends State<_DesktopArticleReader> {
       scrollOffset: offset,
       maxScrollExtent: maxScrollExtent,
     );
+    _session.onScrollProgress(
+      article: article,
+      scrollOffset: offset,
+      maxScrollExtent: maxScrollExtent,
+      progress: next,
+    );
     if (next != _progress && mounted) {
       setState(() {
         _progress = next;
       });
     }
+  }
+}
+
+class _ArticleReadingSessionCoordinator {
+  _ArticleReadingSessionCoordinator({
+    required this.scrollController,
+    required this.controller,
+    required this.isMounted,
+    required this.onSyncProgress,
+  });
+
+  static const Duration _dwellMarkAsReadDuration = Duration(seconds: 5);
+  static const Duration _shortArticleReadDuration = Duration(milliseconds: 1500);
+  static const Duration _savePositionDebounce = Duration(milliseconds: 450);
+  static const Duration _restoreStabilizeDelay = Duration(milliseconds: 280);
+
+  final ScrollController scrollController;
+  final ReaderController controller;
+  final bool Function() isMounted;
+  final VoidCallback onSyncProgress;
+
+  String? _activeArticleId;
+  MarkAsReadBehavior? _armedBehavior;
+  Timer? _dwellReadTimer;
+  Timer? _shortArticleReadTimer;
+  Timer? _savePositionTimer;
+  Timer? _restoreStabilizeTimer;
+  bool _isRestoringPosition = false;
+  bool _userScrolledSinceOpen = false;
+  String? _pendingSaveArticleId;
+  double? _pendingSaveOffset;
+  double? _pendingSaveRatio;
+
+  void attachArticle(Article? article) {
+    _flushPendingPosition();
+    _cancelTimers();
+    _activeArticleId = article?.id;
+    _armedBehavior = null;
+    _userScrolledSinceOpen = false;
+
+    final ArticleReadingPosition? saved = article == null
+        ? null
+        : controller.readingPositionFor(article.id);
+    final bool shouldRestore = saved != null && saved.isMeaningful;
+    _isRestoringPosition = shouldRestore;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!isMounted() || _activeArticleId != article?.id) {
+        return;
+      }
+      if (scrollController.hasClients) {
+        if (shouldRestore) {
+          _jumpToSavedPosition(saved);
+        } else {
+          scrollController.jumpTo(0);
+        }
+      }
+      onSyncProgress();
+      if (shouldRestore) {
+        _restoreStabilizeTimer = Timer(_restoreStabilizeDelay, () {
+          if (!isMounted() || _activeArticleId != article?.id) {
+            return;
+          }
+          if (!_userScrolledSinceOpen && scrollController.hasClients) {
+            _jumpToSavedPosition(saved);
+          }
+          _isRestoringPosition = false;
+          onSyncProgress();
+        });
+      } else {
+        _isRestoringPosition = false;
+      }
+    });
+
+    syncReadBehavior(article);
+  }
+
+  void syncReadBehavior(Article? article) {
+    if (article == null || article.isRead) {
+      _dwellReadTimer?.cancel();
+      _dwellReadTimer = null;
+      _shortArticleReadTimer?.cancel();
+      _shortArticleReadTimer = null;
+      _armedBehavior = null;
+      return;
+    }
+    final MarkAsReadBehavior behavior = controller.settings.markAsReadBehavior;
+    if (_armedBehavior == behavior) {
+      return;
+    }
+    _armedBehavior = behavior;
+    _dwellReadTimer?.cancel();
+    _dwellReadTimer = null;
+    _shortArticleReadTimer?.cancel();
+    _shortArticleReadTimer = null;
+
+    if (behavior == MarkAsReadBehavior.afterDelay) {
+      final String targetId = article.id;
+      _dwellReadTimer = Timer(_dwellMarkAsReadDuration, () {
+        if (!isMounted() || _activeArticleId != targetId) {
+          return;
+        }
+        if (controller.settings.markAsReadBehavior !=
+            MarkAsReadBehavior.afterDelay) {
+          return;
+        }
+        unawaited(controller.markArticleAsRead(article));
+      });
+    }
+  }
+
+  void markUserScrolled() {
+    _userScrolledSinceOpen = true;
+    _restoreStabilizeTimer?.cancel();
+    _restoreStabilizeTimer = null;
+    _isRestoringPosition = false;
+  }
+
+  void onScrollProgress({
+    required Article? article,
+    required double scrollOffset,
+    required double maxScrollExtent,
+    required ReaderProgressEstimate progress,
+  }) {
+    if (article == null || article.id != _activeArticleId) {
+      return;
+    }
+    if (_isRestoringPosition) {
+      return;
+    }
+
+    _schedulePositionSave(
+      articleId: article.id,
+      scrollOffset: scrollOffset,
+      progressRatio: progress.ratio,
+    );
+
+    if (article.isRead ||
+        controller.settings.markAsReadBehavior !=
+            MarkAsReadBehavior.onScrollToEnd) {
+      return;
+    }
+
+    if (maxScrollExtent <= 24) {
+      if (_shortArticleReadTimer == null) {
+        final String targetId = article.id;
+        _shortArticleReadTimer = Timer(_shortArticleReadDuration, () {
+          if (!isMounted() || _activeArticleId != targetId) {
+            return;
+          }
+          if (controller.settings.markAsReadBehavior !=
+              MarkAsReadBehavior.onScrollToEnd) {
+            return;
+          }
+          unawaited(controller.markArticleAsRead(article));
+        });
+      }
+      return;
+    }
+
+    if (progress.ratio >= 0.94 || (maxScrollExtent - scrollOffset) <= 36) {
+      _shortArticleReadTimer?.cancel();
+      _shortArticleReadTimer = null;
+      unawaited(controller.markArticleAsRead(article));
+    }
+  }
+
+  void dispose() {
+    _flushPendingPosition();
+    _cancelTimers();
+  }
+
+  void _jumpToSavedPosition(ArticleReadingPosition saved) {
+    final double maxExtent = scrollController.position.maxScrollExtent;
+    if (maxExtent <= 0) {
+      return;
+    }
+    final double target = saved.progressRatio > 0
+        ? (saved.progressRatio * maxExtent).clamp(0.0, maxExtent).toDouble()
+        : saved.scrollOffset.clamp(0.0, maxExtent).toDouble();
+    if ((scrollController.offset - target).abs() > 2) {
+      scrollController.jumpTo(target);
+    }
+  }
+
+  void _schedulePositionSave({
+    required String articleId,
+    required double scrollOffset,
+    required double progressRatio,
+  }) {
+    _pendingSaveArticleId = articleId;
+    _pendingSaveOffset = scrollOffset;
+    _pendingSaveRatio = progressRatio;
+    _savePositionTimer?.cancel();
+    _savePositionTimer = Timer(_savePositionDebounce, _flushPendingPosition);
+  }
+
+  void _flushPendingPosition() {
+    _savePositionTimer?.cancel();
+    _savePositionTimer = null;
+    final String? articleId = _pendingSaveArticleId;
+    final double? offset = _pendingSaveOffset;
+    final double? ratio = _pendingSaveRatio;
+    _pendingSaveArticleId = null;
+    _pendingSaveOffset = null;
+    _pendingSaveRatio = null;
+    if (articleId == null || offset == null || ratio == null) {
+      return;
+    }
+    unawaited(
+      controller.saveReadingPosition(
+        articleId: articleId,
+        scrollOffset: offset,
+        progressRatio: ratio,
+      ),
+    );
+  }
+
+  void _cancelTimers() {
+    _dwellReadTimer?.cancel();
+    _dwellReadTimer = null;
+    _shortArticleReadTimer?.cancel();
+    _shortArticleReadTimer = null;
+    _savePositionTimer?.cancel();
+    _savePositionTimer = null;
+    _restoreStabilizeTimer?.cancel();
+    _restoreStabilizeTimer = null;
   }
 }
 
@@ -607,6 +958,10 @@ class _DesktopReaderToolbar extends StatelessWidget {
     required this.progress,
     required this.blurEnabled,
     required this.baseColor,
+    required this.viewingFullText,
+    required this.hasCachedFullText,
+    required this.isExtractingFullText,
+    required this.onToggleFullText,
     required this.onReadToggle,
     required this.onStarToggle,
     required this.onReadLaterToggle,
@@ -625,6 +980,10 @@ class _DesktopReaderToolbar extends StatelessWidget {
   final VoidCallback? onBack;
   final bool focusMode;
   final VoidCallback? onToggleFocusMode;
+  final bool viewingFullText;
+  final bool hasCachedFullText;
+  final bool isExtractingFullText;
+  final VoidCallback onToggleFullText;
   final VoidCallback onReadToggle;
   final VoidCallback onStarToggle;
   final VoidCallback onReadLaterToggle;
@@ -703,6 +1062,19 @@ class _DesktopReaderToolbar extends StatelessWidget {
                   active: article.savedForLater,
                   onPressed: onReadLaterToggle,
                 ),
+                if (article.url.trim().isNotEmpty)
+                  _ReaderToolbarIconButton(
+                    icon: viewingFullText
+                        ? Icons.chrome_reader_mode_rounded
+                        : Icons.chrome_reader_mode_outlined,
+                    tooltip: strings.fullTextActionTooltip(
+                      viewingFullText: viewingFullText,
+                      cached: hasCachedFullText,
+                    ),
+                    active: viewingFullText,
+                    loading: isExtractingFullText,
+                    onPressed: onToggleFullText,
+                  ),
                 _ReaderToolbarIconButton(
                   icon: Icons.text_fields_rounded,
                   tooltip: strings.readerTypographyTooltip,
@@ -754,6 +1126,10 @@ class _MobileReaderBottomBar extends StatelessWidget {
     required this.blurEnabled,
     required this.baseColor,
     required this.bottomInset,
+    required this.viewingFullText,
+    required this.hasCachedFullText,
+    required this.isExtractingFullText,
+    required this.onToggleFullText,
     required this.onReadToggle,
     required this.onStarToggle,
     required this.onReadLaterToggle,
@@ -766,6 +1142,10 @@ class _MobileReaderBottomBar extends StatelessWidget {
   final bool blurEnabled;
   final Color baseColor;
   final double bottomInset;
+  final bool viewingFullText;
+  final bool hasCachedFullText;
+  final bool isExtractingFullText;
+  final VoidCallback onToggleFullText;
   final VoidCallback onReadToggle;
   final VoidCallback onStarToggle;
   final VoidCallback onReadLaterToggle;
@@ -823,6 +1203,19 @@ class _MobileReaderBottomBar extends StatelessWidget {
                   active: article.savedForLater,
                   onPressed: onReadLaterToggle,
                 ),
+                if (article.url.trim().isNotEmpty && !tight)
+                  _ReaderToolbarIconButton(
+                    icon: viewingFullText
+                        ? Icons.chrome_reader_mode_rounded
+                        : Icons.chrome_reader_mode_outlined,
+                    tooltip: strings.fullTextActionTooltip(
+                      viewingFullText: viewingFullText,
+                      cached: hasCachedFullText,
+                    ),
+                    active: viewingFullText,
+                    loading: isExtractingFullText,
+                    onPressed: onToggleFullText,
+                  ),
                 if (!tight)
                   _ReaderToolbarIconButton(
                     icon: Icons.text_fields_rounded,
@@ -837,6 +1230,10 @@ class _MobileReaderBottomBar extends StatelessWidget {
                   )
                 else
                   _MobileReaderMoreButton(
+                    showFullTextAction: article.url.trim().isNotEmpty,
+                    viewingFullText: viewingFullText,
+                    hasCachedFullText: hasCachedFullText,
+                    onToggleFullText: onToggleFullText,
                     onTypographyPressed: onTypographyPressed,
                     onOpenOriginal: onOpenOriginal,
                   ),
@@ -862,10 +1259,18 @@ class _MobileReaderBottomBar extends StatelessWidget {
 
 class _MobileReaderMoreButton extends StatelessWidget {
   const _MobileReaderMoreButton({
+    required this.showFullTextAction,
+    required this.viewingFullText,
+    required this.hasCachedFullText,
+    required this.onToggleFullText,
     required this.onTypographyPressed,
     required this.onOpenOriginal,
   });
 
+  final bool showFullTextAction;
+  final bool viewingFullText;
+  final bool hasCachedFullText;
+  final VoidCallback onToggleFullText;
   final VoidCallback onTypographyPressed;
   final VoidCallback onOpenOriginal;
 
@@ -885,13 +1290,25 @@ class _MobileReaderMoreButton extends StatelessWidget {
           color: palette.secondaryText,
         ),
         onSelected: (String value) {
-          if (value == 'typography') {
+          if (value == 'full_text') {
+            onToggleFullText();
+          } else if (value == 'typography') {
             onTypographyPressed();
           } else if (value == 'open_original') {
             onOpenOriginal();
           }
         },
         itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+          if (showFullTextAction)
+            PopupMenuItem<String>(
+              value: 'full_text',
+              child: Text(
+                context.strings.fullTextActionTooltip(
+                  viewingFullText: viewingFullText,
+                  cached: hasCachedFullText,
+                ),
+              ),
+            ),
           PopupMenuItem<String>(
             value: 'typography',
             child: Text(context.strings.readerTypographyTooltip),
@@ -964,12 +1381,14 @@ class _ReaderToolbarIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.active = false,
+    this.loading = false,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
   final bool active;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -991,29 +1410,41 @@ class _ReaderToolbarIconButton extends StatelessWidget {
         constraints: const BoxConstraints.tightFor(width: 34, height: 34),
         tooltip: tooltip,
         color: active ? theme.colorScheme.primary : palette.secondaryText,
-        icon: AnimatedSwitcher(
-          duration: kFluidMotionFastDuration,
-          switchInCurve: kFluidMotionCurve,
-          switchOutCurve: Curves.easeIn,
-          transitionBuilder: (Widget child, Animation<double> animation) {
-            return FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.78, end: 1.0).animate(animation),
-                child: child,
+        icon: loading
+            ? SizedBox(
+                width: 15,
+                height: 15,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.9,
+                  color: theme.colorScheme.primary,
+                ),
+              )
+            : AnimatedSwitcher(
+                duration: kFluidMotionFastDuration,
+                switchInCurve: kFluidMotionCurve,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (Widget child, Animation<double> animation) {
+                  return FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.78, end: 1.0)
+                          .animate(animation),
+                      child: child,
+                    ),
+                  );
+                },
+                child: Icon(
+                  icon,
+                  key: ValueKey<String>('${icon.codePoint}-$active'),
+                  size: 19,
+                ),
               ),
-            );
-          },
-          child: Icon(
-            icon,
-            key: ValueKey<String>('${icon.codePoint}-$active'),
-            size: 19,
-          ),
-        ),
-        onPressed: () {
-          HapticFeedback.selectionClick();
-          onPressed();
-        },
+        onPressed: loading
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onPressed();
+              },
       ),
     );
   }
@@ -1207,6 +1638,8 @@ class _ReaderContent extends StatelessWidget {
     required this.lineHeight,
     required this.strings,
     required this.onOpenUrl,
+    this.overrideHtml,
+    this.overrideText,
     this.onHoverUrl,
     this.onCompleteReadLater,
   });
@@ -1218,13 +1651,15 @@ class _ReaderContent extends StatelessWidget {
   final ReaderLineHeight lineHeight;
   final AppStrings strings;
   final Future<void> Function(String url) onOpenUrl;
+  final String? overrideHtml;
+  final String? overrideText;
   final ValueChanged<String?>? onHoverUrl;
   final Future<void> Function()? onCompleteReadLater;
 
   @override
   Widget build(BuildContext context) {
-    final String readerHtml = article.readerHtml.trim();
-    final String readerText = article.readerText.trim();
+    final String readerHtml = (overrideHtml ?? article.readerHtml).trim();
+    final String readerText = (overrideText ?? article.readerText).trim();
     final ReaderPalette palette = AppTheme.paletteOf(context);
     final bool useTextOnly = contentMode == ArticleContentMode.textOnly;
     final String linkColor = _cssColor(palette.linkText);
@@ -1548,12 +1983,137 @@ class _CodeBlockState extends State<_CodeBlock> {
   }
 }
 
-int _estimatedReadMinutes(Article article) {
-  final int count = _readableCharacterCount(article.readerText);
+int _estimatedReadMinutes(Article article, {String? overrideText}) {
+  final int count = _readableCharacterCount(overrideText ?? article.readerText);
   if (count <= 0) {
     return 1;
   }
   return (count / 500).ceil().clamp(1, 999).toInt();
+}
+
+class _FullTextStatusStrip extends StatelessWidget {
+  const _FullTextStatusStrip({
+    required this.viewingFullText,
+    required this.errorMessage,
+    required this.isExtracting,
+    required this.onSwitchToOriginal,
+    required this.onRefresh,
+    required this.onDismissError,
+  });
+
+  final bool viewingFullText;
+  final String? errorMessage;
+  final bool isExtracting;
+  final VoidCallback onSwitchToOriginal;
+  final VoidCallback onRefresh;
+  final VoidCallback onDismissError;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ReaderPalette palette = AppTheme.paletteOf(context);
+    final AppStrings strings = context.strings;
+
+    if (errorMessage != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.error.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: theme.colorScheme.error.withValues(alpha: 0.28),
+          ),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(
+              Icons.info_outline_rounded,
+              size: 16,
+              color: theme.colorScheme.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                errorMessage!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface,
+                  height: 1.35,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              ),
+              onPressed: isExtracting ? null : onRefresh,
+              child: Text(strings.fullTextRetry),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              iconSize: 16,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+              onPressed: onDismissError,
+              icon: Icon(Icons.close_rounded, color: palette.secondaryText),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (!viewingFullText) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: palette.panelMutedBackground,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            Icons.chrome_reader_mode_rounded,
+            size: 15,
+            color: theme.colorScheme.primary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              strings.fullTextBannerLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: palette.secondaryText,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+            tooltip: strings.fullTextRefreshTooltip,
+            onPressed: isExtracting ? null : onRefresh,
+            icon: Icon(Icons.refresh_rounded, color: palette.secondaryText),
+          ),
+          const SizedBox(width: 2),
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            ),
+            onPressed: onSwitchToOriginal,
+            child: Text(strings.fullTextSwitchToOriginal),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 String _formatCount(int value) {

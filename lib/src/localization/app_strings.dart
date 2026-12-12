@@ -80,6 +80,28 @@ class AppStrings {
     }
   }
 
+  String get refreshPresets => _text(zhCn: '刷新方案', zhHant: '重新整理方案', en: 'Refresh presets');
+  String get refreshManualPreset => _text(zhCn: '仅手动', zhHant: '僅手動', en: 'Manual');
+  String get refreshFrequentPreset => _text(zhCn: '每小时', zhHant: '每小時', en: 'Hourly');
+  String get refreshBalancedPreset => _text(zhCn: '每3小时', zhHant: '每3小時', en: 'Every 3 hours');
+  String get refreshDailyPreset => _text(zhCn: '每天', zhHant: '每天', en: 'Daily');
+  String get refreshPresetHint => _text(zhCn: '后台执行时间受系统限制，可随时更改。', zhHant: '背景執行時間受系統限制，可隨時更改。', en: 'Background timing depends on your system. Change this anytime.');
+  String get cancelRefresh => _text(zhCn: '取消刷新', zhHant: '取消重新整理', en: 'Cancel refresh');
+  String get refreshCancelled => _text(zhCn: '已取消刷新', zhHant: '已取消重新整理', en: 'Refresh cancelled');
+  String get refreshSkipped => _text(zhCn: '订阅已变更，跳过旧刷新结果', zhHant: '訂閱已變更，略過舊結果', en: 'Feed changed; stale refresh skipped');
+  String get discoverFeeds => _text(zhCn: '发现网站订阅', zhHant: '尋找網站訂閱', en: 'Discover website feeds');
+  String get discoveringFeeds => _text(zhCn: '正在发现订阅…', zhHant: '正在尋找訂閱…', en: 'Discovering feeds…');
+  String get noFeedsDiscovered => _text(zhCn: '未发现 RSS / Atom 订阅', zhHant: '未找到 RSS / Atom 訂閱', en: 'No RSS / Atom feeds found');
+  String get opmlImport => _text(zhCn: '导入 OPML', zhHant: '匯入 OPML', en: 'Import OPML');
+  String get opmlExport => _text(zhCn: '导出 OPML', zhHant: '匯出 OPML', en: 'Export OPML');
+  String get opmlPreview => _text(zhCn: '选择要导入的订阅', zhHant: '選擇要匯入的訂閱', en: 'Choose subscriptions to import');
+  String get opmlEmpty => _text(zhCn: '没有新的订阅', zhHant: '沒有新的訂閱', en: 'No new subscriptions');
+  String get opmlCopied => _text(zhCn: 'OPML 已复制到剪贴板', zhHant: 'OPML 已複製到剪貼簿', en: 'OPML copied to clipboard');
+  String get opmlSaved => _text(zhCn: 'OPML 已导出', zhHant: 'OPML 已匯出', en: 'OPML exported');
+  String opmlImported(int count) => _text(zhCn: '已导入 $count 个订阅', zhHant: '已匯入 $count 個訂閱', en: 'Imported $count subscriptions');
+  String get opmlSelectAll => _text(zhCn: '全选', zhHant: '全選', en: 'Select all');
+  String get opmlClearSelection => _text(zhCn: '取消全选', zhHant: '取消全選', en: 'Clear selection');
+
   String get appName => _text(
         zhCn: AppBrand.nameZhCn,
         zhHant: AppBrand.nameZhHant,
@@ -244,6 +266,29 @@ class AppStrings {
         return _text(zhCn: '完整版文章', zhHant: '完整版文章', en: 'Rich Article');
       case ArticleContentMode.textOnly:
         return _text(zhCn: '纯文本文章', zhHant: '純文字文章', en: 'Text Only');
+    }
+  }
+
+  String get markAsReadBehaviorTitle => _text(
+        zhCn: '已读标记方式',
+        zhHant: '已讀標記方式',
+        en: 'Mark as Read Behavior',
+      );
+  String get markAsReadBehaviorHint => _text(
+        zhCn: '控制阅读文章时何时自动标为已读；阅读位置会自动记住以便续读。',
+        zhHant: '控制閱讀文章時何時自動標為已讀；閱讀位置會自動記住以便續讀。',
+        en: 'Choose when opening an article marks it as read. Reading position is remembered automatically.',
+      );
+  String markAsReadBehaviorLabel(MarkAsReadBehavior behavior) {
+    switch (behavior) {
+      case MarkAsReadBehavior.onOpen:
+        return _text(zhCn: '打开即已读', zhHant: '開啟即已讀', en: 'On Open');
+      case MarkAsReadBehavior.afterDelay:
+        return _text(zhCn: '停留 5 秒', zhHant: '停留 5 秒', en: 'After 5s');
+      case MarkAsReadBehavior.onScrollToEnd:
+        return _text(zhCn: '滚到底部', zhHant: '捲至底部', en: 'On Scroll End');
+      case MarkAsReadBehavior.manual:
+        return _text(zhCn: '完全手动', zhHant: '完全手動', en: 'Manual Only');
     }
   }
 
@@ -696,6 +741,32 @@ class AppStrings {
         en: 'Add a subscription first, or loosen the current filters.',
       );
 
+  String addingRecommendedFeeds(int count) => _text(
+        zhCn: '正在订阅 $count 个推荐源...',
+        zhHant: '正在訂閱 $count 個推薦源...',
+        en: 'Subscribing to $count recommended feeds...',
+      );
+  String addedRecommendedFeeds(int count) => _text(
+        zhCn: '已成功订阅 $count 个推荐源',
+        zhHant: '已成功訂閱 $count 個推薦源',
+        en: 'Subscribed to $count recommended feeds',
+      );
+  String addedRecommendedFeedsPartial(int addedCount, int failedCount) => _text(
+        zhCn: '已订阅 $addedCount 个推荐源，另有 $failedCount 个暂时无法访问',
+        zhHant: '已訂閱 $addedCount 個推薦源，另有 $failedCount 個暫時無法存取',
+        en: 'Subscribed to $addedCount feeds ($failedCount could not be reached right now)',
+      );
+  String get addedRecommendedFeedsFailed => _text(
+        zhCn: '所选推荐源暂时无法访问，请检查网络或稍后重试。',
+        zhHant: '所選推薦源暫時無法存取，請檢查網路或稍後重試。',
+        en: 'Could not reach the selected feeds right now. Check your connection and try again.',
+      );
+  String get recommendedFeedsAlreadySubscribed => _text(
+        zhCn: '所选推荐源已在你的订阅列表中。',
+        zhHant: '所選推薦源已在你的訂閱列表中。',
+        en: 'Selected feeds are already in your subscriptions.',
+      );
+
   String starAction(bool value) => value
       ? _text(zhCn: '取消收藏', zhHant: '取消收藏', en: 'Remove Star')
       : _text(zhCn: '收藏', zhHant: '收藏', en: 'Star');
@@ -793,9 +864,95 @@ class AppStrings {
         en: 'Delete $title? Its cached articles will be removed as well.',
       );
 
+  String deleteSourceOverview(String title, int totalCount, int bookmarkedCount) {
+    if (bookmarkedCount > 0) {
+      return _text(
+        zhCn: '正在退订「$title」（共 $totalCount 篇文章，其中 $bookmarkedCount 篇已收藏或加入稍后阅读）。请选择文章处理方式：',
+        zhHant: '正在退訂「$title」（共 $totalCount 篇文章，其中 $bookmarkedCount 篇已收藏或加入稍後閱讀）。請選擇文章處理方式：',
+        en: 'Removing "$title" ($totalCount articles, including $bookmarkedCount starred or saved for later). Choose how to handle its articles:',
+      );
+    }
+    return _text(
+      zhCn: '正在退订「$title」（共 $totalCount 篇文章）。请选择文章处理方式：',
+      zhHant: '正在退訂「$title」（共 $totalCount 篇文章）。請選擇文章處理方式：',
+      en: 'Removing "$title" ($totalCount articles). Choose how to handle its articles:',
+    );
+  }
+
+  String get deletePolicyKeepBookmarkedTitle => _text(
+        zhCn: '仅保留收藏与稍后阅读',
+        zhHant: '僅保留收藏與稍後閱讀',
+        en: 'Keep starred & read-later',
+      );
+
+  String deletePolicyKeepBookmarkedDesc(int bookmarkedCount) => _text(
+        zhCn: bookmarkedCount > 0
+            ? '取消订阅并清理普通文章，保留 $bookmarkedCount 篇收藏/稍后阅读内容及来源名称。'
+            : '取消订阅并清理普通文章，自动保护已收藏或稍后阅读的内容。',
+        zhHant: bookmarkedCount > 0
+            ? '取消訂閱並清理一般文章，保留 $bookmarkedCount 篇收藏/稍後閱讀內容及來源名稱。'
+            : '取消訂閱並清理一般文章，自動保護已收藏或稍後閱讀的內容。',
+        en: bookmarkedCount > 0
+            ? 'Unsubscribe and clear regular posts while preserving $bookmarkedCount starred/read-later items and their source name.'
+            : 'Unsubscribe and clear regular posts while protecting starred and read-later items.',
+      );
+
+  String get deletePolicyKeepAllTitle => _text(
+        zhCn: '取消订阅但保留历史文章',
+        zhHant: '取消訂閱但保留歷史文章',
+        en: 'Unsubscribe & keep all history',
+      );
+
+  String get deletePolicyKeepAllDesc => _text(
+        zhCn: '不再拉取更新，保留全部已缓存文章与来源名称以便日后检索阅读。',
+        zhHant: '不再拉取更新，保留全部已快取文章與來源名稱以便日後檢索閱讀。',
+        en: 'Stop fetching updates while keeping all cached articles and source attribution locally.',
+      );
+
+  String get deletePolicyDeleteAllTitle => _text(
+        zhCn: '彻底删除订阅与全部文章',
+        zhHant: '徹底刪除訂閱與全部文章',
+        en: 'Delete feed & all articles',
+      );
+
+  String get deletePolicyDeleteAllDesc => _text(
+        zhCn: '不可恢复地移除该订阅及全部文章，包括已收藏和稍后阅读内容。',
+        zhHant: '不可恢復地移除該訂閱及全部文章，包含已收藏和稍後閱讀內容。',
+        en: 'Permanently remove this feed and every article, including starred and read-later items.',
+      );
+
+  String get confirmUnsubscribe =>
+      _text(zhCn: '确认退订', zhHant: '確認退訂', en: 'Unsubscribe');
+
+  String get confirmDeleteAll =>
+      _text(zhCn: '彻底删除', zhHant: '徹底刪除', en: 'Delete All');
+
   String get refresh => _text(zhCn: '刷新', zhHant: '重新整理', en: 'Refresh');
   String get edit => _text(zhCn: '编辑', zhHant: '編輯', en: 'Edit');
   String get delete => _text(zhCn: '删除', zhHant: '刪除', en: 'Delete');
+  String get libraryRecovery => _text(
+      zhCn: '资料库需要恢复', zhHant: '資料庫需要復原', en: 'Library recovery required');
+  String get retryLibrary => _text(zhCn: '重试', zhHant: '重試', en: 'Retry');
+  String get exportLibraryFiles =>
+      _text(zhCn: '导出原始文件', zhHant: '匯出原始檔案', en: 'Export raw files');
+  String get restoreLibraryBackup =>
+      _text(zhCn: '恢复备份', zhHant: '還原備份', en: 'Restore backup');
+  String get libraryRecoveryHint => _text(
+        zhCn: '可选择 Resonance 的 SQLite 备份或包含资料库文件的 ZIP。导出文件可能包含私有云凭据，请妥善保管。',
+        zhHant: '可選擇 Resonance 的 SQLite 備份或包含資料庫檔案的 ZIP。匯出檔案可能包含私有雲憑證，請妥善保管。',
+        en: 'Choose a Resonance SQLite backup or a ZIP of library files. Keep exported files private as they may contain cloud credentials.',
+      );
+  String confirmLibraryRestore(String name) => _text(
+      zhCn: '使用「$name」中的订阅、文章和设置恢复资料库？现有文件将保留。',
+      zhHant: '使用「$name」中的訂閱、文章和設定還原資料庫？現有檔案將保留。',
+      en: 'Use the subscriptions, articles, and settings in "$name" as your library? The current files will be preserved.');
+  String get libraryFilesExported => _text(
+      zhCn: '原始文件已导出', zhHant: '原始檔案已匯出', en: 'Raw library files exported');
+  String get preparingLibrary =>
+      _text(zhCn: '正在准备资料库…', zhHant: '正在準備資料庫…', en: 'Preparing library…');
+  String get loadingLibrary =>
+      _text(zhCn: '正在打开资料库…', zhHant: '正在開啟資料庫…', en: 'Opening library…');
+
   String get cancel => _text(zhCn: '取消', zhHant: '取消', en: 'Cancel');
   String get save => _text(zhCn: '保存', zhHant: '儲存', en: 'Save');
   String get feedTitleAutoHint => _text(
@@ -918,6 +1075,24 @@ class AppStrings {
         zhCn: '已删除订阅：$title',
         zhHant: '已刪除訂閱：$title',
         en: 'Deleted source: $title',
+      );
+
+  String removedFeedKeepingBookmarked(String title, int retainedCount) => _text(
+        zhCn: '已退订 $title，保留 $retainedCount 篇收藏/稍后阅读',
+        zhHant: '已退訂 $title，保留 $retainedCount 篇收藏/稍後閱讀',
+        en: 'Unsubscribed from $title, kept $retainedCount bookmarked items',
+      );
+
+  String removedFeedKeepingHistory(String title, int retainedCount) => _text(
+        zhCn: '已退订 $title，保留 $retainedCount 篇历史文章',
+        zhHant: '已退訂 $title，保留 $retainedCount 篇歷史文章',
+        en: 'Unsubscribed from $title, kept $retainedCount archived articles',
+      );
+
+  String removedFeedCompletely(String title) => _text(
+        zhCn: '已彻底删除订阅及文章：$title',
+        zhHant: '已徹底刪除訂閱及文章：$title',
+        en: 'Permanently deleted source & articles: $title',
       );
 
   String get noRefreshableFeeds => _text(
@@ -1281,6 +1456,63 @@ class AppStrings {
         zhHant: '閱讀排版',
         en: 'Reading typography',
       );
+  String fullTextActionTooltip({
+    required bool viewingFullText,
+    required bool cached,
+  }) {
+    if (viewingFullText) {
+      return _text(
+        zhCn: '切回原始订阅内容',
+        zhHant: '切回原始訂閱內容',
+        en: 'Back to original feed content',
+      );
+    }
+    if (cached) {
+      return _text(
+        zhCn: '查看已缓存全文',
+        zhHant: '檢視已快取全文',
+        en: 'Read cached full text',
+      );
+    }
+    return _text(
+      zhCn: '提取网页全文',
+      zhHant: '擷取網頁全文',
+      en: 'Fetch full text',
+    );
+  }
+
+  String get fullTextBannerLabel => _text(
+        zhCn: '正在阅读网页全文（已离线缓存）',
+        zhHant: '正在閱讀網頁全文（已離線快取）',
+        en: 'Reading extracted full text (cached offline)',
+      );
+  String get fullTextSwitchToOriginal => _text(
+        zhCn: '切回原文摘要',
+        zhHant: '切回原文摘要',
+        en: 'Original',
+      );
+  String get fullTextRefreshTooltip => _text(
+        zhCn: '重新提取全文',
+        zhHant: '重新擷取全文',
+        en: 'Re-fetch full text',
+      );
+  String get fullTextLoadedStatus => _text(
+        zhCn: '已提取正文并保存到离线缓存',
+        zhHant: '已擷取正文並儲存至離線快取',
+        en: 'Full text extracted and cached offline',
+      );
+  String get fullTextMissingUrl => _text(
+        zhCn: '该文章没有可用的原文链接，已保留原始订阅内容。',
+        zhHant: '該文章沒有可用的原文連結，已保留原始訂閱內容。',
+        en: 'This article has no link to fetch; showing original feed content.',
+      );
+  String get fullTextExtractionFailed => _text(
+        zhCn: '无法从原网页提取正文，已回退显示原始订阅内容。',
+        zhHant: '無法從原網頁擷取正文，已回退顯示原始訂閱內容。',
+        en: 'Could not extract full text from the webpage; showing original feed content.',
+      );
+  String get fullTextRetry =>
+      _text(zhCn: '重试', zhHant: '重試', en: 'Retry');
   String readerFocusModeTooltip(bool expanded) => _text(
         zhCn: expanded ? '退出专注阅读' : '专注阅读',
         zhHant: expanded ? '退出專注閱讀' : '專注閱讀',
@@ -1370,6 +1602,11 @@ class AppStrings {
         zhCn: '切换专注阅读',
         zhHant: '切換專注閱讀',
         en: 'Toggle focus mode',
+      );
+  String get shortcutToggleFullText => _text(
+        zhCn: '获取 / 切换全文',
+        zhHant: '取得 / 切換全文',
+        en: 'Toggle full text',
       );
   String get shortcutRefresh => _text(
         zhCn: '刷新全部订阅',
