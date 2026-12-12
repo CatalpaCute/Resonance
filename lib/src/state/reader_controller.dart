@@ -11,14 +11,18 @@ import '../localization/app_language.dart';
 import '../localization/app_strings.dart';
 import '../models/app_route.dart';
 import '../models/article.dart';
+import '../models/archived_source.dart';
 import '../models/feed_refresh.dart';
 import '../models/recommended_feed.dart';
 import '../models/auto_refresh.dart';
 import '../models/feed_source.dart';
+import '../models/full_text_cache.dart';
 import '../models/reader_settings.dart';
+import '../models/reading_position.dart';
 import '../models/user_profile.dart';
 import '../services/auto_refresh_engine.dart';
 import '../services/cloud_service_router.dart';
+import '../services/full_text_extractor.dart';
 import '../services/json_store.dart';
 import '../services/official_cloud_service.dart';
 import '../services/private_webdav_service.dart';
@@ -40,15 +44,18 @@ class ReaderController extends ChangeNotifier {
     required JsonStore store,
     required CloudServiceResolver cloudServiceResolver,
     required RssService rssService,
+    FullTextExtractor? fullTextExtractor,
     Duration contentAutoSyncDebounceDuration = const Duration(seconds: 15),
   })  : _store = store,
         _cloudServiceResolver = cloudServiceResolver,
         _rssService = rssService,
+        _fullTextExtractor = fullTextExtractor ?? FullTextExtractor(),
         _contentAutoSyncDebounceDuration = contentAutoSyncDebounceDuration;
 
   final JsonStore _store;
   final CloudServiceResolver _cloudServiceResolver;
   final RssService _rssService;
+  final FullTextExtractor _fullTextExtractor;
   late final _subscriptions = SubscriptionService(_store, _rssService);
   final Duration _contentAutoSyncDebounceDuration;
   late final AutoRefreshEngine _autoRefreshEngine = AutoRefreshEngine(
@@ -64,7 +71,6 @@ class ReaderController extends ChangeNotifier {
   List<Article> _readonlyArticles = const <Article>[];
   Map<String, FeedSource> _feedsById = <String, FeedSource>{};
   Map<String, Article> _articlesById = <String, Article>{};
-  Set<String> _enabledFeedIds = <String>{};
   Map<String, _SourceStats> _sourceStatsById = <String, _SourceStats>{};
   int _totalUnreadCount = 0;
   int _feedsVersion = 0;
@@ -91,6 +97,16 @@ class ReaderController extends ChangeNotifier {
   String? _errorMessage;
   String? _statusMessage;
   final Set<String> _refreshingFeedIds = <String>{};
+  Map<String, ArticleReadingPosition> _readingPositions =
+      <String, ArticleReadingPosition>{};
+  Map<String, ArchivedSourceMeta> _archivedSources =
+      <String, ArchivedSourceMeta>{};
+  Set<String> _cachedFullTextIds = <String>{};
+  final Map<String, CachedFullText> _loadedFullTexts =
+      <String, CachedFullText>{};
+  final Set<String> _activeFullTextIds = <String>{};
+  final Set<String> _extractingFullTextIds = <String>{};
+  final Map<String, String> _fullTextErrors = <String, String>{};
   bool _syncingPendingAccountState = false;
   Timer? _contentCloudSyncDebounceTimer;
   bool _contentCloudSyncPending = false;
@@ -235,7 +251,8 @@ class ReaderController extends ChangeNotifier {
       case AppRouteId.sources:
       case AppRouteId.sourceDetail:
         items = items.where((Article article) {
-          if (!_enabledFeedIds.contains(article.sourceId)) {
+          final FeedSource? feed = _feedsById[article.sourceId];
+          if (feed != null && !feed.enabled) {
             return false;
           }
           if (_activeSourceId == null) {
@@ -299,6 +316,7 @@ class ReaderController extends ChangeNotifier {
       _setFeeds(persisted.feeds);
       _setArticles(persisted.articles);
       _settings = persisted.settings;
+      await _loadReadingState();
       await _loadUserState();
       _currentRoute = _settings.startupRoute;
       _lastWorkspaceRoute = _currentRoute;
@@ -391,6 +409,7 @@ class ReaderController extends ChangeNotifier {
     _setFeeds(persisted.feeds);
     _setArticles(persisted.articles);
     _settings = persisted.settings;
+    await _loadReadingState();
     await _loadUserState();
 
     if (_activeSourceId != null && _feedById(_activeSourceId) == null) {
@@ -437,11 +456,191 @@ class ReaderController extends ChangeNotifier {
       _currentRoute = AppRouteId.readerDetail;
     }
     _compactReaderOpen = openInReaderRoute;
-    if (!article.isRead) {
+    if (!article.isRead &&
+        _settings.markAsReadBehavior == MarkAsReadBehavior.onOpen) {
       await _updateArticle(article.id, readState: ArticleReadState.read);
     } else {
       notifyListeners();
     }
+  }
+
+  Future<void> markArticleAsRead(Article article) async {
+    final Article? current = _articleById(article.id);
+    if (current == null || current.isRead) {
+      return;
+    }
+    await _updateArticle(current.id, readState: ArticleReadState.read);
+  }
+
+  ArticleReadingPosition? readingPositionFor(String articleId) {
+    return _readingPositions[articleId];
+  }
+
+  bool isViewingFullText(String articleId) {
+    return _activeFullTextIds.contains(articleId) &&
+        _loadedFullTexts.containsKey(articleId);
+  }
+
+  bool hasCachedFullText(String articleId) {
+    return _cachedFullTextIds.contains(articleId) ||
+        _loadedFullTexts.containsKey(articleId);
+  }
+
+  bool isExtractingFullText(String articleId) {
+    return _extractingFullTextIds.contains(articleId);
+  }
+
+  String? fullTextErrorFor(String articleId) {
+    return _fullTextErrors[articleId];
+  }
+
+  CachedFullText? activeFullTextFor(String articleId) {
+    if (!_activeFullTextIds.contains(articleId)) {
+      return null;
+    }
+    return _loadedFullTexts[articleId];
+  }
+
+  void useOriginalContentForArticle(String articleId) {
+    final bool removedActive = _activeFullTextIds.remove(articleId);
+    final bool removedError = _fullTextErrors.remove(articleId) != null;
+    if (removedActive || removedError) {
+      notifyListeners();
+    }
+  }
+
+  void dismissFullTextError(String articleId) {
+    if (_fullTextErrors.remove(articleId) != null) {
+      notifyListeners();
+    }
+  }
+
+  Future<void> toggleFullTextForArticle(Article article) async {
+    if (isViewingFullText(article.id)) {
+      useOriginalContentForArticle(article.id);
+      return;
+    }
+    await extractFullTextForArticle(article);
+  }
+
+  Future<void> extractFullTextForArticle(
+    Article article, {
+    bool forceRefresh = false,
+  }) async {
+    final String articleId = article.id;
+    if (!isReady ||
+        _articleById(articleId)?.url != article.url ||
+        _extractingFullTextIds.contains(articleId)) {
+      return;
+    }
+
+    _fullTextErrors.remove(articleId);
+
+    if (!forceRefresh) {
+      final CachedFullText? inMemory = _loadedFullTexts[articleId];
+      if (inMemory != null) {
+        _activeFullTextIds.add(articleId);
+        notifyListeners();
+        return;
+      }
+      if (_cachedFullTextIds.contains(articleId)) {
+        final CachedFullText? stored = await _store.loadFullTextCache(
+          articleId,
+        );
+        if (_articleById(articleId)?.url != article.url) return;
+        if (stored != null && stored.url == article.url.trim()) {
+          _loadedFullTexts[articleId] = stored;
+          _activeFullTextIds.add(articleId);
+          notifyListeners();
+          return;
+        }
+        _cachedFullTextIds.remove(articleId);
+      }
+    }
+
+    if (article.url.trim().isEmpty) {
+      _fullTextErrors[articleId] = _strings.fullTextMissingUrl;
+      notifyListeners();
+      return;
+    }
+
+    _extractingFullTextIds.add(articleId);
+    notifyListeners();
+
+    try {
+      final ExtractedFullText extracted = await _fullTextExtractor
+          .extractFromUrl(article.url);
+      final CachedFullText entry = CachedFullText(
+        articleId: articleId,
+        url: article.url.trim(),
+        contentHtml: extracted.contentHtml,
+        contentText: extracted.contentText,
+        fetchedAt: DateTime.now().toUtc(),
+        title: extracted.title,
+      );
+      if (!await _store.saveFullTextCache(entry) ||
+          _articleById(articleId)?.url != article.url) {
+        return;
+      }
+      _cachedFullTextIds.add(articleId);
+      _loadedFullTexts[articleId] = entry;
+      _activeFullTextIds.add(articleId);
+      _statusMessage = _strings.fullTextLoadedStatus;
+    } on Object {
+      if (_articleById(articleId)?.url == article.url) {
+        _fullTextErrors[articleId] = _strings.fullTextExtractionFailed;
+      }
+    } finally {
+      _extractingFullTextIds.remove(articleId);
+      notifyListeners();
+    }
+  }
+
+  Future<void> saveReadingPosition({
+    required String articleId,
+    required double scrollOffset,
+    required double progressRatio,
+  }) async {
+    if (!isReady || _articleById(articleId) == null) {
+      return;
+    }
+    final double normalizedOffset = scrollOffset.isFinite && scrollOffset > 0
+        ? scrollOffset
+        : 0;
+    final double normalizedRatio = progressRatio.isFinite
+        ? progressRatio.clamp(0.0, 1.0).toDouble()
+        : 0;
+    final ArticleReadingPosition candidate = ArticleReadingPosition(
+      articleId: articleId,
+      scrollOffset: normalizedOffset,
+      progressRatio: normalizedRatio,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    if (!candidate.isMeaningful) {
+      if (_readingPositions.remove(articleId) != null) {
+        await _store.updateReadingPosition(candidate);
+      }
+      return;
+    }
+    final ArticleReadingPosition? existing = _readingPositions[articleId];
+    if (existing != null &&
+        (existing.scrollOffset - candidate.scrollOffset).abs() < 6 &&
+        (existing.progressRatio - candidate.progressRatio).abs() < 0.005) {
+      return;
+    }
+    _readingPositions[articleId] = candidate;
+    if (_readingPositions.length > 500) {
+      final List<ArticleReadingPosition> sorted =
+          _readingPositions.values.toList(growable: false)..sort(
+            (ArticleReadingPosition first, ArticleReadingPosition second) =>
+                second.updatedAt.compareTo(first.updatedAt),
+          );
+      _readingPositions = <String, ArticleReadingPosition>{
+        for (final ArticleReadingPosition item in sorted.take(500))
+          item.articleId: item,
+      };
+    }
+    await _store.updateReadingPosition(candidate);
   }
 
   void closeReaderRoute() {
@@ -603,6 +802,12 @@ class ReaderController extends ChangeNotifier {
   Future<void> setArticleContentMode(ArticleContentMode mode) async {
     await _updateSettings(
         (settings) => settings.copyWith(articleContentMode: mode));
+  }
+
+  Future<void> setMarkAsReadBehavior(MarkAsReadBehavior behavior) async {
+    await _updateSettings(
+      (settings) => settings.copyWith(markAsReadBehavior: behavior),
+    );
   }
 
   Future<void> setReaderFontSize(ReaderFontSize size) async {
@@ -1212,18 +1417,59 @@ class ReaderController extends ChangeNotifier {
     });
   }
 
-  Future<void> removeFeed(String sourceId) async {
+  ({int totalCount, int bookmarkedCount}) articleRemovalStatsForSource(
+    String sourceId,
+  ) {
+    int totalCount = 0;
+    int bookmarkedCount = 0;
+    for (final Article article in _articles) {
+      if (article.sourceId != sourceId) {
+        continue;
+      }
+      totalCount += 1;
+      if (article.starred || article.savedForLater) {
+        bookmarkedCount += 1;
+      }
+    }
+    return (totalCount: totalCount, bookmarkedCount: bookmarkedCount);
+  }
+
+  Future<void> removeFeed(
+    String sourceId, {
+    FeedRemovalPolicy policy = FeedRemovalPolicy.keepBookmarked,
+  }) async {
     final FeedSource? source = _feedById(sourceId);
     if (source == null) {
       return;
     }
     if (!isReady) return;
     final wasActive = _activeSourceId == sourceId;
-    await _store.deleteFeed(sourceId);
+    final retainedFromSource = await _store.deleteFeed(
+      sourceId,
+      policy: policy,
+    );
     await reloadPersistedState(notify: false);
     if (wasActive && _feeds.isNotEmpty) _activeSourceId = _feeds.first.id;
     _markContentChangedForAutoSync();
-    _statusMessage = _strings.removedFeed(source.title);
+    _statusMessage = switch (policy) {
+      FeedRemovalPolicy.keepBookmarked =>
+        retainedFromSource > 0
+            ? _strings.removedFeedKeepingBookmarked(
+                source.title,
+                retainedFromSource,
+              )
+            : _strings.removedFeed(source.title),
+      FeedRemovalPolicy.keepAllArticles =>
+        retainedFromSource > 0
+            ? _strings.removedFeedKeepingHistory(
+                source.title,
+                retainedFromSource,
+              )
+            : _strings.removedFeed(source.title),
+      FeedRemovalPolicy.deleteAll => _strings.removedFeedCompletely(
+        source.title,
+      ),
+    };
     notifyListeners();
   }
 
@@ -1347,6 +1593,13 @@ class ReaderController extends ChangeNotifier {
       _pendingFeeds[feed.id] = feed;
     }
     for (final article in commit.changedArticles) {
+      final previous = _pendingArticles[article.id] ?? _articlesById[article.id];
+      if (previous != null && previous.url != article.url) {
+        _loadedFullTexts.remove(article.id);
+        _activeFullTextIds.remove(article.id);
+        _cachedFullTextIds.remove(article.id);
+        _fullTextErrors.remove(article.id);
+      }
       _pendingArticles[article.id] = article;
     }
     _refreshTimer ??= Timer(const Duration(milliseconds: 100), _flushRefreshes);
@@ -1482,7 +1735,9 @@ class ReaderController extends ChangeNotifier {
   }
 
   String sourceTitleForArticle(Article article) {
-    return _feedById(article.sourceId)?.title ?? _strings.unknownSource;
+    return _feedById(article.sourceId)?.title ??
+        _archivedSources[article.sourceId]?.title ??
+        _strings.unknownSource;
   }
 
   Article? articleForId(String articleId) => _articleById(articleId);
@@ -1490,7 +1745,8 @@ class ReaderController extends ChangeNotifier {
   FeedSource? feedForId(String feedId) => _feedById(feedId);
 
   String? sourceIconForArticle(Article article) {
-    return _feedById(article.sourceId)?.iconUrl;
+    return _feedById(article.sourceId)?.iconUrl ??
+        _archivedSources[article.sourceId]?.iconUrl;
   }
 
   DateTime? lastSyncedAtForSource(String? sourceId) {
@@ -1554,6 +1810,19 @@ class ReaderController extends ChangeNotifier {
     await selectArticle(article, openInReaderRoute: true);
   }
 
+  Future<void> _loadReadingState() async {
+    _readingPositions = await _store.loadReadingPositions();
+    _archivedSources = await _store.loadArchivedSources();
+    _cachedFullTextIds = await _store.loadCachedFullTextIds();
+    _loadedFullTexts.removeWhere(
+      (id, entry) =>
+          !_cachedFullTextIds.contains(id) ||
+          _articleById(id)?.url.trim() != entry.url,
+    );
+    _activeFullTextIds.retainAll(_loadedFullTexts.keys);
+    _fullTextErrors.removeWhere((id, _) => !_articlesById.containsKey(id));
+  }
+
   Future<void> _loadUserState() async {
     _currentUserSession = await _store.loadCurrentUserSession();
     final String? identityCode = _currentUserSession.identityCode;
@@ -1596,10 +1865,6 @@ class ReaderController extends ChangeNotifier {
   void _rebuildDerivedState() {
     _rebuildFeedIndex();
     _readonlyArticles = List<Article>.unmodifiable(_articles);
-    _enabledFeedIds = Set<String>.unmodifiable(<String>{
-      for (final FeedSource source in _feeds)
-        if (source.enabled) source.id,
-    });
     _articlesById = Map<String, Article>.unmodifiable(<String, Article>{
       for (final Article article in _articles) article.id: article,
     });

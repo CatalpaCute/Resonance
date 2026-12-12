@@ -5,10 +5,13 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../models/article.dart';
+import '../models/archived_source.dart';
 import '../models/article_identity.dart';
-import '../models/feed_source.dart';
 import '../models/feed_refresh.dart';
+import '../models/feed_source.dart';
+import '../models/full_text_cache.dart';
 import '../models/reader_settings.dart';
+import '../models/reading_position.dart';
 import '../services/opml_service.dart';
 
 part 'library_database.g.dart';
@@ -125,6 +128,10 @@ class LibraryDatabase extends _$LibraryDatabase {
   static const String _legacyImportKey = 'legacy_json_import_v1';
   static const String _autoRefreshAttemptPrefix = 'auto_refresh_attempt:';
   static const Duration _autoRefreshAttemptTimeout = Duration(minutes: 10);
+  static const String _readingPositionsKey = 'reading_positions_v1';
+  static const int _maxStoredReadingPositions = 500;
+  static const String _archivedSourcesKey = 'archived_sources_v1';
+  static const String _fullTextCachePrefix = 'full_text:';
 
   static LibraryDatabase openAt(String databasePath,
       {void Function()? onMigration}) {
@@ -259,6 +266,170 @@ class LibraryDatabase extends _$LibraryDatabase {
     }
     return ReaderSettings.fromJson(decoded);
   }
+
+  Future<Map<String, ArticleReadingPosition>> loadReadingPositions() async {
+    final StorageMetadataRow? row =
+        await (select(storageMetadata)..where(
+              (StorageMetadata table) => table.key.equals(_readingPositionsKey),
+            ))
+            .getSingleOrNull();
+    if (row == null) {
+      return <String, ArticleReadingPosition>{};
+    }
+    try {
+      final Object? decoded = jsonDecode(row.value);
+      if (decoded is! Map<String, dynamic>) {
+        return <String, ArticleReadingPosition>{};
+      }
+      final Map<String, ArticleReadingPosition> result =
+          <String, ArticleReadingPosition>{};
+      for (final MapEntry<String, dynamic> entry in decoded.entries) {
+        final ArticleReadingPosition? parsed = ArticleReadingPosition.fromJson(
+          entry.key,
+          entry.value,
+        );
+        if (parsed != null && parsed.isMeaningful) {
+          result[entry.key] = parsed;
+        }
+      }
+      return result;
+    } on FormatException {
+      return <String, ArticleReadingPosition>{};
+    }
+  }
+
+  Future<void> updateReadingPosition(ArticleReadingPosition position) =>
+      transaction(() async {
+        final article =
+            await (selectOnly(articles)
+                  ..addColumns([articles.id])
+                  ..where(articles.id.equals(position.articleId)))
+                .getSingleOrNull();
+        if (article == null) return;
+        final positions = await loadReadingPositions();
+        if (position.isMeaningful) {
+          positions[position.articleId] = position;
+        } else {
+          positions.remove(position.articleId);
+        }
+        await _saveReadingPositions(positions);
+      });
+
+  Future<void> _saveReadingPositions(
+    Map<String, ArticleReadingPosition> positions,
+  ) async {
+    final List<ArticleReadingPosition> sorted =
+        positions.values
+            .where((ArticleReadingPosition item) => item.isMeaningful)
+            .toList(growable: false)
+          ..sort(
+            (ArticleReadingPosition first, ArticleReadingPosition second) =>
+                second.updatedAt.compareTo(first.updatedAt),
+          );
+    final Map<String, dynamic> encoded = <String, dynamic>{
+      for (final ArticleReadingPosition item in sorted.take(
+        _maxStoredReadingPositions,
+      ))
+        item.articleId: item.toJson(),
+    };
+    await into(storageMetadata).insertOnConflictUpdate(
+      StorageMetadataCompanion.insert(
+        key: _readingPositionsKey,
+        value: jsonEncode(encoded),
+      ),
+    );
+  }
+
+  Future<Map<String, ArchivedSourceMeta>> loadArchivedSources() async {
+    final StorageMetadataRow? row =
+        await (select(storageMetadata)..where(
+              (StorageMetadata table) => table.key.equals(_archivedSourcesKey),
+            ))
+            .getSingleOrNull();
+    if (row == null) {
+      return <String, ArchivedSourceMeta>{};
+    }
+    try {
+      final Object? decoded = jsonDecode(row.value);
+      if (decoded is! Map<String, dynamic>) {
+        return <String, ArchivedSourceMeta>{};
+      }
+      final Map<String, ArchivedSourceMeta> result =
+          <String, ArchivedSourceMeta>{};
+      for (final MapEntry<String, dynamic> entry in decoded.entries) {
+        final ArchivedSourceMeta? parsed = ArchivedSourceMeta.fromJson(
+          entry.key,
+          entry.value,
+        );
+        if (parsed != null) {
+          result[entry.key] = parsed;
+        }
+      }
+      return result;
+    } on FormatException {
+      return <String, ArchivedSourceMeta>{};
+    }
+  }
+
+  Future<void> _saveArchivedSources(
+    Map<String, ArchivedSourceMeta> sources,
+  ) async {
+    final Map<String, dynamic> encoded = <String, dynamic>{
+      for (final MapEntry<String, ArchivedSourceMeta> entry in sources.entries)
+        entry.key: entry.value.toJson(),
+    };
+    await into(storageMetadata).insertOnConflictUpdate(
+      StorageMetadataCompanion.insert(
+        key: _archivedSourcesKey,
+        value: jsonEncode(encoded),
+      ),
+    );
+  }
+
+  Future<Set<String>> loadCachedFullTextIds() async {
+    final rows = await (selectOnly(storageMetadata)
+          ..addColumns([storageMetadata.key])
+          ..where(storageMetadata.key.like('full!_text:%', escapeChar: '!')))
+        .get();
+    return rows
+        .map((row) => row.read(storageMetadata.key)!.substring(_fullTextCachePrefix.length))
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  Future<CachedFullText?> loadFullTextCache(String articleId) async {
+    final StorageMetadataRow? row =
+        await (select(storageMetadata)..where(
+              (StorageMetadata table) =>
+                  table.key.equals('$_fullTextCachePrefix$articleId'),
+            ))
+            .getSingleOrNull();
+    if (row == null) {
+      return null;
+    }
+    try {
+      return CachedFullText.fromJson(jsonDecode(row.value));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<bool> saveFullTextCache(CachedFullText entry) => transaction(() async {
+    // Extraction may finish after a refresh changes the URL or removes the article.
+    final article =
+        await (selectOnly(articles)
+              ..addColumns([articles.url])
+              ..where(articles.id.equals(entry.articleId)))
+            .getSingleOrNull();
+    if (article?.read(articles.url)?.trim() != entry.url) return false;
+    await into(storageMetadata).insertOnConflictUpdate(
+      StorageMetadataCompanion.insert(
+        key: '$_fullTextCachePrefix${entry.articleId}',
+        value: jsonEncode(entry.toJson()),
+      ),
+    );
+    return true;
+  });
 
   Future<
       ({
@@ -445,12 +616,67 @@ class LibraryDatabase extends _$LibraryDatabase {
     }
   });
 
-  Future<void> deleteFeed(String id) => transaction(() async {
+  Future<int> deleteFeed(
+    String id, {
+    FeedRemovalPolicy policy = FeedRemovalPolicy.deleteAll,
+  }) => transaction(() async {
+    final feed = await (select(
+      feedSources,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (feed == null) return 0;
+
+    // Decide retention from the latest flags, even when the foreground list is stale.
+    final remove = switch (policy) {
+      FeedRemovalPolicy.keepBookmarked =>
+        ' AND starred = 0 AND saved_for_later = 0',
+      FeedRemovalPolicy.keepAllArticles => null,
+      FeedRemovalPolicy.deleteAll => '',
+    };
+    if (remove != null) {
+      final removed = await customWriteReturning(
+        'DELETE FROM articles WHERE source_id = ?$remove RETURNING id',
+        variables: [Variable.withString(id)],
+        updates: {articles},
+      );
+      if (removed.isNotEmpty) {
+        final positions = await loadReadingPositions();
+        final before = positions.length;
+        await batch((batch) {
+          for (final row in removed) {
+            final articleId = row.read<String>('id');
+            positions.remove(articleId);
+            batch.deleteWhere(
+              storageMetadata,
+              (table) => table.key.equals('$_fullTextCachePrefix$articleId'),
+            );
+          }
+        });
+        if (positions.length != before) await _saveReadingPositions(positions);
+      }
+    }
+    final count = articles.id.count();
+    final remaining =
+        await (selectOnly(articles)
+              ..addColumns([count])
+              ..where(articles.sourceId.equals(id)))
+            .getSingle();
+    final retained = remaining.read(count)!;
+    final archived = await loadArchivedSources();
+    if (retained > 0) {
+      archived[id] = ArchivedSourceMeta(
+        id: id,
+        title: feed.title,
+        iconUrl: feed.iconUrl,
+      );
+      await _saveArchivedSources(archived);
+    } else if (archived.remove(id) != null) {
+      await _saveArchivedSources(archived);
+    }
     await (delete(feedSources)..where((table) => table.id.equals(id))).go();
-    await (delete(articles)..where((table) => table.sourceId.equals(id))).go();
     await (delete(storageMetadata)
           ..where((table) => table.key.equals('$_autoRefreshAttemptPrefix$id')))
         .go();
+    return retained;
   });
 
   Future<void> moveFeed(String id, {String? beforeId}) => transaction(() async {
@@ -759,6 +985,11 @@ class LibraryDatabase extends _$LibraryDatabase {
         }
         final existing = index.match(candidate);
         final next = ArticleIdentityIndex.merge(candidate, existing);
+        if (existing != null && existing.url != next.url) {
+          await (delete(storageMetadata)
+                ..where((t) => t.key.equals('$_fullTextCachePrefix${next.id}')))
+              .go();
+        }
         if (existing == null) added.add(next.id);
         index.put(next);
         if (changed[next.id] != null &&

@@ -7,9 +7,12 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/article.dart';
+import '../models/archived_source.dart';
 import '../models/feed_source.dart';
+import '../models/full_text_cache.dart';
 import '../models/feed_refresh.dart';
 import '../models/reader_settings.dart';
+import '../models/reading_position.dart';
 import '../models/user_profile.dart';
 import '../storage/library_database.dart';
 
@@ -86,8 +89,10 @@ class JsonStore {
     savedForLater: savedForLater,
   );
 
-  Future<void> deleteFeed(String id) async =>
-      (await _database()).deleteFeed(id);
+  Future<int> deleteFeed(
+    String id, {
+    FeedRemovalPolicy policy = FeedRemovalPolicy.deleteAll,
+  }) async => (await _database()).deleteFeed(id, policy: policy);
 
   Future<void> moveFeed(String id, {String? beforeId}) async =>
       (await _database()).moveFeed(id, beforeId: beforeId);
@@ -209,6 +214,29 @@ class JsonStore {
   Future<void> saveSettings(ReaderSettings settings) async {
     await (await _database()).saveSettings(settings);
   }
+
+  Future<Map<String, ArticleReadingPosition>> loadReadingPositions() async {
+    return (await _database()).loadReadingPositions();
+  }
+
+  Future<void> updateReadingPosition(ArticleReadingPosition position) async {
+    await (await _database()).updateReadingPosition(position);
+  }
+
+  Future<Map<String, ArchivedSourceMeta>> loadArchivedSources() async {
+    return (await _database()).loadArchivedSources();
+  }
+
+  Future<Set<String>> loadCachedFullTextIds() async {
+    return (await _database()).loadCachedFullTextIds();
+  }
+
+  Future<CachedFullText?> loadFullTextCache(String articleId) async {
+    return (await _database()).loadFullTextCache(articleId);
+  }
+
+  Future<bool> saveFullTextCache(CachedFullText entry) async =>
+      (await _database()).saveFullTextCache(entry);
 
   Future<void> saveChanges({
     List<FeedSource>? feeds,

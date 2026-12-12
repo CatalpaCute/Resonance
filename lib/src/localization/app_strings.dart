@@ -269,6 +269,29 @@ class AppStrings {
     }
   }
 
+  String get markAsReadBehaviorTitle => _text(
+        zhCn: '已读标记方式',
+        zhHant: '已讀標記方式',
+        en: 'Mark as Read Behavior',
+      );
+  String get markAsReadBehaviorHint => _text(
+        zhCn: '控制阅读文章时何时自动标为已读；阅读位置会自动记住以便续读。',
+        zhHant: '控制閱讀文章時何時自動標為已讀；閱讀位置會自動記住以便續讀。',
+        en: 'Choose when opening an article marks it as read. Reading position is remembered automatically.',
+      );
+  String markAsReadBehaviorLabel(MarkAsReadBehavior behavior) {
+    switch (behavior) {
+      case MarkAsReadBehavior.onOpen:
+        return _text(zhCn: '打开即已读', zhHant: '開啟即已讀', en: 'On Open');
+      case MarkAsReadBehavior.afterDelay:
+        return _text(zhCn: '停留 5 秒', zhHant: '停留 5 秒', en: 'After 5s');
+      case MarkAsReadBehavior.onScrollToEnd:
+        return _text(zhCn: '滚到底部', zhHant: '捲至底部', en: 'On Scroll End');
+      case MarkAsReadBehavior.manual:
+        return _text(zhCn: '完全手动', zhHant: '完全手動', en: 'Manual Only');
+    }
+  }
+
   String languageModeLabel(AppLanguageMode mode) {
     switch (mode) {
       case AppLanguageMode.system:
@@ -841,6 +864,69 @@ class AppStrings {
         en: 'Delete $title? Its cached articles will be removed as well.',
       );
 
+  String deleteSourceOverview(String title, int totalCount, int bookmarkedCount) {
+    if (bookmarkedCount > 0) {
+      return _text(
+        zhCn: '正在退订「$title」（共 $totalCount 篇文章，其中 $bookmarkedCount 篇已收藏或加入稍后阅读）。请选择文章处理方式：',
+        zhHant: '正在退訂「$title」（共 $totalCount 篇文章，其中 $bookmarkedCount 篇已收藏或加入稍後閱讀）。請選擇文章處理方式：',
+        en: 'Removing "$title" ($totalCount articles, including $bookmarkedCount starred or saved for later). Choose how to handle its articles:',
+      );
+    }
+    return _text(
+      zhCn: '正在退订「$title」（共 $totalCount 篇文章）。请选择文章处理方式：',
+      zhHant: '正在退訂「$title」（共 $totalCount 篇文章）。請選擇文章處理方式：',
+      en: 'Removing "$title" ($totalCount articles). Choose how to handle its articles:',
+    );
+  }
+
+  String get deletePolicyKeepBookmarkedTitle => _text(
+        zhCn: '仅保留收藏与稍后阅读',
+        zhHant: '僅保留收藏與稍後閱讀',
+        en: 'Keep starred & read-later',
+      );
+
+  String deletePolicyKeepBookmarkedDesc(int bookmarkedCount) => _text(
+        zhCn: bookmarkedCount > 0
+            ? '取消订阅并清理普通文章，保留 $bookmarkedCount 篇收藏/稍后阅读内容及来源名称。'
+            : '取消订阅并清理普通文章，自动保护已收藏或稍后阅读的内容。',
+        zhHant: bookmarkedCount > 0
+            ? '取消訂閱並清理一般文章，保留 $bookmarkedCount 篇收藏/稍後閱讀內容及來源名稱。'
+            : '取消訂閱並清理一般文章，自動保護已收藏或稍後閱讀的內容。',
+        en: bookmarkedCount > 0
+            ? 'Unsubscribe and clear regular posts while preserving $bookmarkedCount starred/read-later items and their source name.'
+            : 'Unsubscribe and clear regular posts while protecting starred and read-later items.',
+      );
+
+  String get deletePolicyKeepAllTitle => _text(
+        zhCn: '取消订阅但保留历史文章',
+        zhHant: '取消訂閱但保留歷史文章',
+        en: 'Unsubscribe & keep all history',
+      );
+
+  String get deletePolicyKeepAllDesc => _text(
+        zhCn: '不再拉取更新，保留全部已缓存文章与来源名称以便日后检索阅读。',
+        zhHant: '不再拉取更新，保留全部已快取文章與來源名稱以便日後檢索閱讀。',
+        en: 'Stop fetching updates while keeping all cached articles and source attribution locally.',
+      );
+
+  String get deletePolicyDeleteAllTitle => _text(
+        zhCn: '彻底删除订阅与全部文章',
+        zhHant: '徹底刪除訂閱與全部文章',
+        en: 'Delete feed & all articles',
+      );
+
+  String get deletePolicyDeleteAllDesc => _text(
+        zhCn: '不可恢复地移除该订阅及全部文章，包括已收藏和稍后阅读内容。',
+        zhHant: '不可恢復地移除該訂閱及全部文章，包含已收藏和稍後閱讀內容。',
+        en: 'Permanently remove this feed and every article, including starred and read-later items.',
+      );
+
+  String get confirmUnsubscribe =>
+      _text(zhCn: '确认退订', zhHant: '確認退訂', en: 'Unsubscribe');
+
+  String get confirmDeleteAll =>
+      _text(zhCn: '彻底删除', zhHant: '徹底刪除', en: 'Delete All');
+
   String get refresh => _text(zhCn: '刷新', zhHant: '重新整理', en: 'Refresh');
   String get edit => _text(zhCn: '编辑', zhHant: '編輯', en: 'Edit');
   String get delete => _text(zhCn: '删除', zhHant: '刪除', en: 'Delete');
@@ -989,6 +1075,24 @@ class AppStrings {
         zhCn: '已删除订阅：$title',
         zhHant: '已刪除訂閱：$title',
         en: 'Deleted source: $title',
+      );
+
+  String removedFeedKeepingBookmarked(String title, int retainedCount) => _text(
+        zhCn: '已退订 $title，保留 $retainedCount 篇收藏/稍后阅读',
+        zhHant: '已退訂 $title，保留 $retainedCount 篇收藏/稍後閱讀',
+        en: 'Unsubscribed from $title, kept $retainedCount bookmarked items',
+      );
+
+  String removedFeedKeepingHistory(String title, int retainedCount) => _text(
+        zhCn: '已退订 $title，保留 $retainedCount 篇历史文章',
+        zhHant: '已退訂 $title，保留 $retainedCount 篇歷史文章',
+        en: 'Unsubscribed from $title, kept $retainedCount archived articles',
+      );
+
+  String removedFeedCompletely(String title) => _text(
+        zhCn: '已彻底删除订阅及文章：$title',
+        zhHant: '已徹底刪除訂閱及文章：$title',
+        en: 'Permanently deleted source & articles: $title',
       );
 
   String get noRefreshableFeeds => _text(
@@ -1352,6 +1456,63 @@ class AppStrings {
         zhHant: '閱讀排版',
         en: 'Reading typography',
       );
+  String fullTextActionTooltip({
+    required bool viewingFullText,
+    required bool cached,
+  }) {
+    if (viewingFullText) {
+      return _text(
+        zhCn: '切回原始订阅内容',
+        zhHant: '切回原始訂閱內容',
+        en: 'Back to original feed content',
+      );
+    }
+    if (cached) {
+      return _text(
+        zhCn: '查看已缓存全文',
+        zhHant: '檢視已快取全文',
+        en: 'Read cached full text',
+      );
+    }
+    return _text(
+      zhCn: '提取网页全文',
+      zhHant: '擷取網頁全文',
+      en: 'Fetch full text',
+    );
+  }
+
+  String get fullTextBannerLabel => _text(
+        zhCn: '正在阅读网页全文（已离线缓存）',
+        zhHant: '正在閱讀網頁全文（已離線快取）',
+        en: 'Reading extracted full text (cached offline)',
+      );
+  String get fullTextSwitchToOriginal => _text(
+        zhCn: '切回原文摘要',
+        zhHant: '切回原文摘要',
+        en: 'Original',
+      );
+  String get fullTextRefreshTooltip => _text(
+        zhCn: '重新提取全文',
+        zhHant: '重新擷取全文',
+        en: 'Re-fetch full text',
+      );
+  String get fullTextLoadedStatus => _text(
+        zhCn: '已提取正文并保存到离线缓存',
+        zhHant: '已擷取正文並儲存至離線快取',
+        en: 'Full text extracted and cached offline',
+      );
+  String get fullTextMissingUrl => _text(
+        zhCn: '该文章没有可用的原文链接，已保留原始订阅内容。',
+        zhHant: '該文章沒有可用的原文連結，已保留原始訂閱內容。',
+        en: 'This article has no link to fetch; showing original feed content.',
+      );
+  String get fullTextExtractionFailed => _text(
+        zhCn: '无法从原网页提取正文，已回退显示原始订阅内容。',
+        zhHant: '無法從原網頁擷取正文，已回退顯示原始訂閱內容。',
+        en: 'Could not extract full text from the webpage; showing original feed content.',
+      );
+  String get fullTextRetry =>
+      _text(zhCn: '重试', zhHant: '重試', en: 'Retry');
   String readerFocusModeTooltip(bool expanded) => _text(
         zhCn: expanded ? '退出专注阅读' : '专注阅读',
         zhHant: expanded ? '退出專注閱讀' : '專注閱讀',
@@ -1441,6 +1602,11 @@ class AppStrings {
         zhCn: '切换专注阅读',
         zhHant: '切換專注閱讀',
         en: 'Toggle focus mode',
+      );
+  String get shortcutToggleFullText => _text(
+        zhCn: '获取 / 切换全文',
+        zhHant: '取得 / 切換全文',
+        en: 'Toggle full text',
       );
   String get shortcutRefresh => _text(
         zhCn: '刷新全部订阅',

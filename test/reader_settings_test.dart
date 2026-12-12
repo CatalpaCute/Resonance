@@ -20,6 +20,7 @@ void main() {
         desktopSidebarCollapsed: true,
         articleListDensity: ArticleListDensity.compact,
         articleContentMode: ArticleContentMode.textOnly,
+        markAsReadBehavior: MarkAsReadBehavior.onScrollToEnd,
         readerFontSize: ReaderFontSize.large,
         readerLineHeight: ReaderLineHeight.relaxed,
         readerContentWidth: ReaderContentWidth.wide,
@@ -66,6 +67,7 @@ void main() {
       expect(restored.desktopSidebarCollapsed, isTrue);
       expect(restored.articleListDensity, ArticleListDensity.compact);
       expect(restored.articleContentMode, ArticleContentMode.textOnly);
+      expect(restored.markAsReadBehavior, MarkAsReadBehavior.onScrollToEnd);
       expect(restored.readerFontSize, ReaderFontSize.large);
       expect(restored.readerLineHeight, ReaderLineHeight.relaxed);
       expect(restored.readerContentWidth, ReaderContentWidth.wide);
@@ -135,6 +137,10 @@ void main() {
       expect(
         restored.articleContentMode,
         ReaderSettings.defaults.articleContentMode,
+      );
+      expect(
+        restored.markAsReadBehavior,
+        ReaderSettings.defaults.markAsReadBehavior,
       );
       expect(
         restored.blurEffectsEnabled,

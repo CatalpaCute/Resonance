@@ -45,6 +45,13 @@ enum ArticleContentMode {
   textOnly,
 }
 
+enum MarkAsReadBehavior {
+  onOpen,
+  afterDelay,
+  onScrollToEnd,
+  manual,
+}
+
 enum ReaderFontSize {
   small,
   medium,
@@ -150,6 +157,7 @@ class ReaderSettings {
     required this.desktopSidebarCollapsed,
     required this.articleListDensity,
     required this.articleContentMode,
+    this.markAsReadBehavior = MarkAsReadBehavior.onOpen,
     required this.readerFontSize,
     required this.readerLineHeight,
     required this.readerContentWidth,
@@ -184,6 +192,7 @@ class ReaderSettings {
   final bool desktopSidebarCollapsed;
   final ArticleListDensity articleListDensity;
   final ArticleContentMode articleContentMode;
+  final MarkAsReadBehavior markAsReadBehavior;
   final ReaderFontSize readerFontSize;
   final ReaderLineHeight readerLineHeight;
   final ReaderContentWidth readerContentWidth;
@@ -221,6 +230,7 @@ class ReaderSettings {
     desktopSidebarCollapsed: false,
     articleListDensity: ArticleListDensity.comfortable,
     articleContentMode: ArticleContentMode.rich,
+    markAsReadBehavior: MarkAsReadBehavior.onOpen,
     readerFontSize: ReaderFontSize.medium,
     readerLineHeight: ReaderLineHeight.normal,
     readerContentWidth: ReaderContentWidth.medium,
@@ -267,6 +277,7 @@ class ReaderSettings {
     bool? desktopSidebarCollapsed,
     ArticleListDensity? articleListDensity,
     ArticleContentMode? articleContentMode,
+    MarkAsReadBehavior? markAsReadBehavior,
     ReaderFontSize? readerFontSize,
     ReaderLineHeight? readerLineHeight,
     ReaderContentWidth? readerContentWidth,
@@ -308,6 +319,7 @@ class ReaderSettings {
           desktopSidebarCollapsed ?? this.desktopSidebarCollapsed,
       articleListDensity: articleListDensity ?? this.articleListDensity,
       articleContentMode: articleContentMode ?? this.articleContentMode,
+      markAsReadBehavior: markAsReadBehavior ?? this.markAsReadBehavior,
       readerFontSize: readerFontSize ?? this.readerFontSize,
       readerLineHeight: readerLineHeight ?? this.readerLineHeight,
       readerContentWidth: readerContentWidth ?? this.readerContentWidth,
@@ -348,6 +360,7 @@ class ReaderSettings {
       'desktopSidebarCollapsed': desktopSidebarCollapsed,
       'articleListDensity': articleListDensity.name,
       'articleContentMode': articleContentMode.name,
+      'markAsReadBehavior': markAsReadBehavior.name,
       'readerFontSize': readerFontSize.name,
       'readerLineHeight': readerLineHeight.name,
       'readerContentWidth': readerContentWidth.name,
@@ -430,6 +443,11 @@ class ReaderSettings {
       articleContentMode: ArticleContentMode.values.firstWhere(
         (ArticleContentMode value) => value.name == json['articleContentMode'],
         orElse: () => defaults.articleContentMode,
+      ),
+      markAsReadBehavior: MarkAsReadBehavior.values.firstWhere(
+        (MarkAsReadBehavior value) =>
+            value.name == json['markAsReadBehavior'],
+        orElse: () => defaults.markAsReadBehavior,
       ),
       readerFontSize: ReaderFontSize.values.firstWhere(
         (ReaderFontSize value) => value.name == json['readerFontSize'],
