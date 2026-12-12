@@ -221,38 +221,40 @@ class _NavItem extends StatelessWidget {
                       ? theme.colorScheme.primary
                       : palette.secondaryText,
                 ),
-                _SidebarReveal(
-                  visible: !collapsed,
-                  maxWidth: 112,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 10),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: textColor,
-                              fontWeight:
-                                  active ? FontWeight.w600 : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                        if (badge != null)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: FluidNumericText(
-                              badge!,
-                              alignment: Alignment.centerRight,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w700,
+                Flexible(
+                  child: _SidebarReveal(
+                    visible: !collapsed,
+                    maxWidth: 112,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: textColor,
+                                fontWeight:
+                                    active ? FontWeight.w600 : FontWeight.w500,
                               ),
                             ),
                           ),
-                      ],
+                          if (badge != null)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 8),
+                              child: FluidNumericText(
+                                badge!,
+                                alignment: Alignment.centerRight,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -384,35 +386,37 @@ class _ProfileCard extends StatelessWidget {
                             : Icons.settings_rounded,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                  _SidebarReveal(
-                    visible: !collapsed,
-                    maxWidth: 110,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 10),
-                      child: SizedBox(
-                        width: 110,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
+                  Flexible(
+                    child: _SidebarReveal(
+                      visible: !collapsed,
+                      maxWidth: 110,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 10),
+                        child: SizedBox(
+                          width: 110,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: palette.secondaryText,
+                              const SizedBox(height: 2),
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: palette.secondaryText,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
