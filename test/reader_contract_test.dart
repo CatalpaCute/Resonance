@@ -174,6 +174,88 @@ void main() {
     },
   );
 
+  test(
+    'route caches track membership, source changes and the latest database row',
+    () async {
+      final store = _Store(3);
+      final controller = _create(store);
+      await controller.initialize();
+      final home = controller.visibleArticlesForRoute(AppRouteId.allArticles);
+      final bookmarks = controller.visibleArticlesForRoute(
+        AppRouteId.bookmarks,
+      );
+      await controller.selectArticle(home.last, openInReaderRoute: false);
+      expect(
+        controller.visibleArticlesForRoute(AppRouteId.allArticles),
+        same(home),
+      );
+      await controller.toggleSavedForLater(controller.articleForId('1')!);
+      expect(
+        controller.visibleArticlesForRoute(AppRouteId.bookmarks),
+        same(bookmarks),
+      );
+      final current = controller.articleForId('0')!;
+      store.articles[0] = current.copyWith(
+        sourceId: 'other',
+        publishedAt: DateTime.utc(2025),
+        title: 'Updated',
+      );
+      await controller.toggleStarred(current);
+      expect(
+        controller.visibleArticlesForRoute(AppRouteId.allArticles).first.title,
+        'Updated',
+      );
+      expect(
+        controller.visibleArticlesForRoute(AppRouteId.bookmarks).single.id,
+        '2',
+      );
+      expect(controller.articleCountForSource(_feed.id), 2);
+      expect(controller.unreadCountForSource('other'), 1);
+      expect(controller.totalUnreadCount, 3);
+      expect(home.last.title, 'Entry 0');
+      expect(bookmarks.last.starred, isTrue);
+      controller.selectSource(_feed);
+      expect(controller.visibleArticles.map((a) => a.id), ['2', '1']);
+      await controller.setShowOnlyUnread(true);
+      await controller.markArticleAsRead(controller.visibleArticles.first);
+      expect(controller.visibleArticles.single.id, '1');
+    },
+  );
+
+  testWidgets(
+    'article changes update the workspace without rebuilding MaterialApp',
+    (tester) async {
+      final controller = _create(_Store(3));
+      await tester.pumpWidget(ReaderApp(controller: controller));
+      await controller.initialize();
+      await tester.pumpAndSettle();
+      final original = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      final before = tester.widget<ReaderHome>(find.byType(ReaderHome));
+      await controller.toggleStarred(controller.articles.first);
+      await tester.pump();
+      await controller.markArticleAsRead(controller.articles.first);
+      await tester.pump();
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)),
+        same(original),
+      );
+      expect(before.controller.totalUnreadCount, 2);
+      await controller.setAppearanceMode(AppearanceMode.dark);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+        ThemeMode.dark,
+      );
+      await controller.setAppLanguageMode(AppLanguageMode.zhCn);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).locale,
+        appLocaleZhCn,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final (width, height, route) in [
     (390, 844, AppRouteId.allArticles),
     (800, 1100, AppRouteId.bookmarks),

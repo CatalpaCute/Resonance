@@ -242,10 +242,12 @@ class ReaderController extends ChangeNotifier {
   String get startupSummary =>
       _strings.startupSummary(settings.startupHomeMode);
 
-  List<Article> get visibleArticles =>
-      _library.visibleArticles(_workspace.filterFor(currentRoute));
+  List<Article> get visibleArticles => visibleArticlesForRoute(currentRoute);
   List<Article> articlesForRoute(AppRouteId route) =>
-      _library.articlesForRoute(_workspace.filterFor(route));
+      List.of(visibleArticlesForRoute(route));
+
+  List<Article> visibleArticlesForRoute(AppRouteId route) =>
+      _library.visibleArticles(_workspace.filterFor(route));
   Future<void> initialize() => _lifecycle.initialize();
 
   Future<Uint8List> exportRawLibrary() => _lifecycle.exportRawLibrary();
@@ -276,8 +278,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _applyPersistedState(PersistedReaderState persisted) async {
-    _library.setFeeds(persisted.feeds);
-    _library.setArticles(persisted.articles);
+    _library.load(persisted.feeds, persisted.articles);
     _preferences.value = persisted.settings;
     await _loadReadingState();
     await _account.load();
@@ -677,12 +678,28 @@ class ReaderController extends ChangeNotifier {
     _publish();
   }
 
+  // ReaderHome and platform listeners still observe every completed change.
+  // Only dependencies read by ReaderApp should trigger a new MaterialApp.
+  (LibraryStartupState, String?, String, AppearanceMode, Locale?)
+  get _appState => (
+    startupState,
+    startupError,
+    settings.themeId,
+    settings.appearanceMode,
+    appLocale,
+  );
+  late final _appChanges = ValueNotifier(_appState);
+  Listenable get appChanges => _appChanges;
+
   void _publish() {
-    if (!_disposed) super.notifyListeners();
+    if (_disposed) return;
+    _appChanges.value = _appState;
+    super.notifyListeners();
   }
 
   @override
   void dispose() {
+    _appChanges.dispose();
     _disposed = true;
     _lifecycle.dispose();
     _refresh.dispose();
