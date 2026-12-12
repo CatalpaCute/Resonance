@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -210,6 +211,43 @@ void main() {
       expect(await store.loadFullTextCache(article.id), isNull);
 
       controller.dispose();
+    });
+
+    test('a late extraction cannot recreate deleted offline content', () async {
+      final started = Completer<void>();
+      final response = Completer<http.Response>();
+      final client = MockClient((request) async {
+        started.complete();
+        return response.future;
+      });
+      store = JsonStore(documentsDirectoryResolver: () async => documentsDir);
+      final controller = ReaderController(
+        store: store,
+        cloudServiceResolver: DefaultCloudServiceResolver(
+          officialCloudService: cloudService,
+        ),
+        rssService: RssService(),
+        fullTextExtractor: FullTextExtractor(client: client),
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final pending = controller.extractFullTextForArticle(article);
+      await started.future;
+      await controller.removeFeed(
+        source.id,
+        policy: FeedRemovalPolicy.deleteAll,
+      );
+      response.complete(
+        http.Response(
+          '<article><p>This is the full extracted article body that goes far beyond the brief RSS summary provided in the original feed.</p>'
+          '<p>Second paragraph ensures sufficient length and punctuation for extraction scoring.</p></article>',
+          200,
+        ),
+      );
+      await pending;
+      expect(controller.fullTextErrorFor(article.id), isNull);
+      expect(controller.hasCachedFullText(article.id), isFalse);
+      expect(await store.loadFullTextCache(article.id), isNull);
     });
 
     test(

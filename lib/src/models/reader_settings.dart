@@ -224,7 +224,7 @@ class ReaderSettings {
     desktopWorkspaceMode: DesktopWorkspaceMode.threePane,
     desktopContentSurfaceMode: DesktopContentSurfaceMode.flat,
     autoRefreshMode: AutoRefreshMode.allOff,
-    globalAutoRefreshIntervalMinutes: 1440,
+    globalAutoRefreshIntervalMinutes: 180,
     subscriptionNotificationMode: SubscriptionNotificationMode.sourceSummary,
     sourceFilterHintDismissed: false,
     desktopSidebarCollapsed: false,

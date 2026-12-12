@@ -19,6 +19,7 @@ import '../theme/app_dimens.dart';
 import '../theme/app_theme.dart';
 import '../utils/global_search.dart';
 import 'views/add_source_view.dart';
+import 'views/library_startup_view.dart';
 import 'views/settings_view.dart';
 import 'widgets/article_list_panel.dart';
 import 'widgets/article_reader_panel.dart';
@@ -124,7 +125,9 @@ class _ReaderAppState extends State<ReaderApp> {
                 }
                 return child ?? const SizedBox.shrink();
               },
-              home: ReaderHome(controller: controller),
+              home: controller.isReady
+                  ? ReaderHome(controller: controller)
+                  : LibraryStartupView(controller: controller),
             );
           },
         );
@@ -782,6 +785,15 @@ class _ReaderHomeState extends State<ReaderHome> {
                                                         compact: compact,
                                                         onClose: controller
                                                             .clearStatus,
+                                                      ),
+                                                    if (controller.canCancelManualRefresh)
+                                                      Align(
+                                                        alignment: Alignment.centerRight,
+                                                        child: TextButton.icon(
+                                                          onPressed: controller.cancelManualRefresh,
+                                                          icon: const Icon(Icons.stop_circle_outlined),
+                                                          label: Text(context.strings.cancelRefresh),
+                                                        ),
                                                       ),
                                                     Expanded(
                                                       child: showPhoneBottomNavigation

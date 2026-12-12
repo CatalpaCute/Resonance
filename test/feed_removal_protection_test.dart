@@ -156,6 +156,51 @@ void main() {
       );
     });
 
+    test(
+      'unsubscribe honors newer bookmarks and preserves another feed’s refresh',
+      () async {
+        final background = JsonStore(
+          documentsDirectoryResolver: () async => documentsDir,
+        );
+        addTearDown(background.close);
+        final other = source.copyWith(
+          id: 'other',
+          url: 'https://other.example.com/rss',
+        );
+        final added = await background.addSubscriptions(
+          [other],
+          const {},
+          prepend: true,
+        );
+        await background.mergeManualRefreshResults(
+          refreshes: [
+            (
+              source: added.single,
+              fetchedTitle: null,
+              fetchedSiteUrl: null,
+              fetchedIconUrl: null,
+              articles: [
+                initialArticles.first.copyWith(id: 'fresh', sourceId: other.id),
+              ],
+            ),
+          ],
+          fetchedAt: DateTime.utc(2026, 6),
+        );
+        await background.updateArticleFlags('art-regular', starred: true);
+        await background.updateArticleFlags('art-starred', starred: false);
+        expect(controller.articleForId('art-regular')!.starred, isFalse);
+        await controller.removeFeed(source.id);
+        final state = await background.load();
+        expect(state.feeds.single.id, other.id);
+        expect(
+          state.articles.map((a) => a.id),
+          unorderedEquals(['art-regular', 'art-later', 'fresh']),
+        );
+        expect(controller.articleForId('art-regular')!.starred, isTrue);
+        expect(controller.articleForId('fresh'), isNotNull);
+      },
+    );
+
     test('keepAllArticles unsubscribes while keeping all cached history', () async {
       await controller.removeFeed(
         source.id,
