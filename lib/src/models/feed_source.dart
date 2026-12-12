@@ -14,6 +14,7 @@ class FeedSource {
     required this.autoRefreshIntervalMinutes,
     this.lastAutoRefreshAttemptAt,
     this.lastFetchedAt,
+    this.refreshRevision = 0,
   });
 
   final String id;
@@ -29,6 +30,9 @@ class FeedSource {
   final DateTime? lastAutoRefreshAttemptAt;
   final DateTime? lastFetchedAt;
 
+  /// SQLite concurrency token. Never exported to cloud or legacy JSON.
+  final int refreshRevision;
+
   FeedSource copyWith({
     String? id,
     String? title,
@@ -42,6 +46,7 @@ class FeedSource {
     int? autoRefreshIntervalMinutes,
     DateTime? lastAutoRefreshAttemptAt,
     DateTime? lastFetchedAt,
+    int? refreshRevision,
     bool clearSiteUrl = false,
     bool clearIconUrl = false,
     bool clearFolderId = false,
@@ -49,6 +54,7 @@ class FeedSource {
   }) {
     return FeedSource(
       id: id ?? this.id,
+      refreshRevision: refreshRevision ?? this.refreshRevision,
       title: title ?? this.title,
       url: url ?? this.url,
       siteUrl: clearSiteUrl ? null : (siteUrl ?? this.siteUrl),

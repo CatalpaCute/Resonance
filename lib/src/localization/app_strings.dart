@@ -796,6 +796,29 @@ class AppStrings {
   String get refresh => _text(zhCn: '刷新', zhHant: '重新整理', en: 'Refresh');
   String get edit => _text(zhCn: '编辑', zhHant: '編輯', en: 'Edit');
   String get delete => _text(zhCn: '删除', zhHant: '刪除', en: 'Delete');
+  String get libraryRecovery => _text(
+      zhCn: '资料库需要恢复', zhHant: '資料庫需要復原', en: 'Library recovery required');
+  String get retryLibrary => _text(zhCn: '重试', zhHant: '重試', en: 'Retry');
+  String get exportLibraryFiles =>
+      _text(zhCn: '导出原始文件', zhHant: '匯出原始檔案', en: 'Export raw files');
+  String get restoreLibraryBackup =>
+      _text(zhCn: '恢复备份', zhHant: '還原備份', en: 'Restore backup');
+  String get libraryRecoveryHint => _text(
+        zhCn: '可选择 Resonance 的 SQLite 备份或包含资料库文件的 ZIP。导出文件可能包含私有云凭据，请妥善保管。',
+        zhHant: '可選擇 Resonance 的 SQLite 備份或包含資料庫檔案的 ZIP。匯出檔案可能包含私有雲憑證，請妥善保管。',
+        en: 'Choose a Resonance SQLite backup or a ZIP of library files. Keep exported files private as they may contain cloud credentials.',
+      );
+  String confirmLibraryRestore(String name) => _text(
+      zhCn: '使用「$name」中的订阅、文章和设置恢复资料库？现有文件将保留。',
+      zhHant: '使用「$name」中的訂閱、文章和設定還原資料庫？現有檔案將保留。',
+      en: 'Use the subscriptions, articles, and settings in "$name" as your library? The current files will be preserved.');
+  String get libraryFilesExported => _text(
+      zhCn: '原始文件已导出', zhHant: '原始檔案已匯出', en: 'Raw library files exported');
+  String get preparingLibrary =>
+      _text(zhCn: '正在准备资料库…', zhHant: '正在準備資料庫…', en: 'Preparing library…');
+  String get loadingLibrary =>
+      _text(zhCn: '正在打开资料库…', zhHant: '正在開啟資料庫…', en: 'Opening library…');
+
   String get cancel => _text(zhCn: '取消', zhHant: '取消', en: 'Cancel');
   String get save => _text(zhCn: '保存', zhHant: '儲存', en: 'Save');
   String get feedTitleAutoHint => _text(

@@ -71,7 +71,10 @@ class AutoRefreshEngine {
     );
   }
 
-  Future<PersistedReaderState> loadPersistedState() {
+  Future<PersistedReaderState> loadPersistedState() async {
+    if (await _store.recoveryRequired) {
+      throw StateError('Library recovery is required.');
+    }
     return _store.load();
   }
 
@@ -238,7 +241,7 @@ class AutoRefreshEngine {
   Future<AutoRefreshRunResult> refreshPersistedDueFeeds({
     DateTime? now,
   }) async {
-    final PersistedReaderState state = await _store.load();
+    final PersistedReaderState state = await loadPersistedState();
     final DateTime cursor = now ?? DateTime.now();
     final List<FeedSource> due = dueFeeds(
       settings: state.settings,

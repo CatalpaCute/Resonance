@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/article.dart';
@@ -44,8 +46,25 @@ class JsonStore {
   Future<void>? _closeFuture;
   bool _isClosed = false;
 
-  Future<PersistedReaderState> load() async {
-    final LibraryDatabase database = await _database();
+  Future<File> _recoveryMarker() async =>
+      File(_path(await _ensureRoot(), 'library-recovery-required'));
+
+  Future<bool> get recoveryRequired async => (await _recoveryMarker()).exists();
+
+  Future<void> enterRecovery() async {
+    final pending = _libraryDatabaseFuture;
+    _libraryDatabaseFuture = null;
+    await _closeDatabase(pending);
+    await (await _recoveryMarker()).create();
+  }
+
+  Future<void> finishStartup() async {
+    final marker = await _recoveryMarker();
+    if (await marker.exists()) await marker.delete();
+  }
+
+  Future<PersistedReaderState> load({void Function()? onMigration}) async {
+    final LibraryDatabase database = await _database(onMigration: onMigration);
     final snapshot = await database.loadSnapshot();
     return PersistedReaderState(
       feeds: snapshot.feeds,
@@ -53,6 +72,26 @@ class JsonStore {
       settings: snapshot.settings,
     );
   }
+
+  Future<Article?> updateArticleFlags(
+    String id, {
+    ArticleReadState? readState,
+    bool? starred,
+    bool? savedForLater,
+  }) async =>
+      (await _database()).updateArticleFlags(id,
+          readState: readState, starred: starred, savedForLater: savedForLater);
+
+  Future<void> writeFeed(FeedSource feed,
+          {FeedSource? original, List<Article>? fetchedArticles}) async =>
+      (await _database()).writeFeed(feed,
+          original: original, fetchedArticles: fetchedArticles);
+
+  Future<void> deleteFeed(String id) async =>
+      (await _database()).deleteFeed(id);
+
+  Future<void> moveFeed(String id, {String? beforeId}) async =>
+      (await _database()).moveFeed(id, beforeId: beforeId);
 
   Future<void> saveFeeds(List<FeedSource> feeds) async {
     await (await _database()).saveFeeds(feeds);
@@ -63,6 +102,7 @@ class JsonStore {
     required ReaderSettings expectedSettings,
     required DateTime attemptedAt,
   }) async {
+    if (await recoveryRequired) return [];
     return (await _database()).markAutoRefreshAttempts(
       candidates: candidates,
       expectedSettings: expectedSettings,
@@ -73,6 +113,7 @@ class JsonStore {
   Future<void> releaseAutoRefreshAttempts({
     required List<FeedSource> candidates,
   }) async {
+    if (await recoveryRequired) return;
     await (await _database()).releaseAutoRefreshAttempts(
       candidates: candidates,
     );
@@ -94,6 +135,9 @@ class JsonStore {
     required ReaderSettings expectedSettings,
     required DateTime fetchedAt,
   }) async {
+    if (await recoveryRequired) {
+      return (updatedSources: <FeedSource>[], newArticles: <Article>[]);
+    }
     return (await _database()).mergeAutoRefreshResults(
       refreshes: refreshes,
       expectedSettings: expectedSettings,
@@ -124,6 +168,16 @@ class JsonStore {
 
   Future<void> saveArticles(List<Article> articles) async {
     await (await _database()).saveArticles(articles);
+  }
+
+  Future<ReaderSettings> updateSettings(
+      ReaderSettings Function(ReaderSettings) change) async {
+    final db = await _database();
+    return db.transaction(() async {
+      final settings = change(await db.loadSettings());
+      await db.saveSettings(settings);
+      return settings;
+    });
   }
 
   Future<void> saveSettings(ReaderSettings settings) async {
@@ -193,6 +247,105 @@ class JsonStore {
     }
   }
 
+  static const _activeLibrary = 'active-library';
+  static const _rawFiles = [
+    _libraryDatabaseFileName,
+    'library.sqlite-wal',
+    'library.sqlite-shm',
+    'library.sqlite-journal',
+    _feedsFileName,
+    'feeds.json.tmp',
+    _articlesFileName,
+    'articles.json.tmp',
+    _settingsFileName,
+    'reader_settings.json.tmp',
+  ];
+
+  Future<Directory> _libraryDirectory(Directory root) async {
+    final pointer = File(_path(root, _activeLibrary));
+    if (!await pointer.exists()) return root;
+    final name = await pointer.readAsString();
+    if (!RegExp(r'^restored-[a-zA-Z0-9_-]+$').hasMatch(name)) {
+      throw const FormatException('Invalid active library directory.');
+    }
+    final directory = Directory(_path(root, name));
+    if (!await File(_path(directory, _libraryDatabaseFileName)).exists()) {
+      throw const FormatException('Restored library database is missing.');
+    }
+    return directory;
+  }
+
+  Future<Uint8List> exportRawLibrary() async {
+    final directory = await _libraryDirectory(await _ensureRoot());
+    final archive = Archive();
+    for (final name in _rawFiles) {
+      final file = File(_path(directory, name));
+      if (await file.exists()) {
+        archive.addFile(ArchiveFile.bytes(name, await file.readAsBytes()));
+      }
+    }
+    if (archive.isEmpty) throw StateError('No library files to export.');
+    return ZipEncoder().encodeBytes(archive);
+  }
+
+  Future<void> restoreLibraryBackup(Uint8List bytes) async {
+    if (_isClosed) throw StateError('JsonStore has already been closed.');
+    final root = await _ensureRoot();
+    final staged = await root.createTemp('restored-');
+    var promoted = false;
+    try {
+      final dbFile = File(_path(staged, _libraryDatabaseFileName));
+      if (bytes.length >= 16 &&
+          ascii.decode(bytes.sublist(0, 16), allowInvalid: true) ==
+              'SQLite format 3\x00') {
+        await dbFile.writeAsBytes(bytes, flush: true);
+      } else {
+        final archive = ZipDecoder().decodeBytes(bytes);
+        for (final entry in archive) {
+          if (!entry.isFile || !_rawFiles.contains(entry.name)) continue;
+          final content = entry.content;
+          if (getCrc32(content) != entry.crc32) {
+            throw FormatException('Damaged backup file: ${entry.name}');
+          }
+          await File(_path(staged, entry.name))
+              .writeAsBytes(content, flush: true);
+        }
+      }
+      final hasDatabase = await dbFile.exists();
+      if (hasDatabase && await dbFile.length() < 100) {
+        throw const FormatException('Incomplete SQLite backup.');
+      }
+      final db = LibraryDatabase.openAt(dbFile.path);
+      try {
+        final check = await db.customSelect('PRAGMA integrity_check').get();
+        if (check.length != 1 ||
+            check.single.read<String>('integrity_check') != 'ok') {
+          throw const FormatException('SQLite backup failed integrity check.');
+        }
+        if (!await db.hasLegacyImportCompleted) {
+          for (final name in [_feedsFileName, _articlesFileName]) {
+            if (await _readLegacyJsonFile(File(_path(staged, name))) == null) {
+              throw FormatException('Missing collection in $name.');
+            }
+          }
+          await _importLegacyJsonIfNeeded(staged, db, null);
+        }
+        await db.loadSnapshot();
+      } finally {
+        await db.close();
+      }
+      await _closeDatabase(_libraryDatabaseFuture);
+      _libraryDatabaseFuture = null;
+      final pointer = File(_path(root, _activeLibrary));
+      final pending = File(_path(staged, 'activate.tmp'));
+      await pending.writeAsString(path.basename(staged.path), flush: true);
+      await pending.rename(pointer.path);
+      promoted = true;
+    } finally {
+      if (!promoted) await staged.delete(recursive: true);
+    }
+  }
+
   Future<void> close() {
     final Future<void>? existing = _closeFuture;
     if (existing != null) {
@@ -222,7 +375,7 @@ class JsonStore {
     }
   }
 
-  Future<LibraryDatabase> _database() async {
+  Future<LibraryDatabase> _database({void Function()? onMigration}) async {
     if (_isClosed) {
       throw StateError('JsonStore has already been closed.');
     }
@@ -239,7 +392,8 @@ class JsonStore {
       }
     }
 
-    final Future<LibraryDatabase> opening = _openDatabase();
+    final Future<LibraryDatabase> opening =
+        _openDatabase(onMigration: onMigration);
     _libraryDatabaseFuture = opening;
     try {
       return await opening;
@@ -253,17 +407,19 @@ class JsonStore {
 
   Future<LibraryDatabase> _openDatabase({
     bool importLegacyIfNeeded = true,
+    void Function()? onMigration,
   }) async {
-    final Directory root = await _ensureRoot();
+    final Directory root = await _libraryDirectory(await _ensureRoot());
     final LibraryDatabase database = LibraryDatabase.openAt(
       _path(root, _libraryDatabaseFileName),
+      onMigration: onMigration,
     );
 
     try {
       // The first query runs Drift's schema migration before legacy import.
       await database.customSelect('SELECT 1').get();
       if (importLegacyIfNeeded) {
-        await _importLegacyJsonIfNeeded(root, database);
+        await _importLegacyJsonIfNeeded(root, database, onMigration);
       }
       return database;
     } on Object {
@@ -275,11 +431,13 @@ class JsonStore {
   Future<void> _importLegacyJsonIfNeeded(
     Directory root,
     LibraryDatabase database,
+    void Function()? onMigration,
   ) async {
     if (await database.hasLegacyImportCompleted) {
       return;
     }
 
+    onMigration?.call();
     // Parse every legacy file before opening the import transaction. Invalid
     // data leaves the original JSON untouched and the migration marker absent.
     final List<FeedSource> feeds = await _readLegacyFeeds(root);

@@ -18,6 +18,10 @@ class FeedSources extends Table {
 
   TextColumn get url => text()();
 
+  IntColumn get sortPosition => integer().withDefault(const Constant(0))();
+
+  IntColumn get refreshRevision => integer().withDefault(const Constant(0))();
+
   TextColumn get siteUrl => text().nullable()();
 
   TextColumn get iconUrl => text().nullable()();
@@ -104,14 +108,17 @@ class StorageMetadata extends Table {
   ],
 )
 class LibraryDatabase extends _$LibraryDatabase {
-  LibraryDatabase(super.e);
+  LibraryDatabase(super.e, {this.onMigration});
+
+  final void Function()? onMigration;
 
   static const String _settingsKey = 'reader_settings';
   static const String _legacyImportKey = 'legacy_json_import_v1';
   static const String _autoRefreshAttemptPrefix = 'auto_refresh_attempt:';
   static const Duration _autoRefreshAttemptTimeout = Duration(minutes: 10);
 
-  static LibraryDatabase openAt(String databasePath) {
+  static LibraryDatabase openAt(String databasePath,
+      {void Function()? onMigration}) {
     return LibraryDatabase(
       driftDatabase(
         name: 'resonance_library',
@@ -124,14 +131,31 @@ class LibraryDatabase extends _$LibraryDatabase {
           },
         ),
       ),
+      onMigration: onMigration,
     );
   }
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (migrator, from, to) async {
+          if (from > to) {
+            throw StateError('Unsupported library version $from.');
+          }
+          onMigration?.call();
+          await transaction(() async {
+            final version =
+                await customSelect('PRAGMA user_version').getSingle();
+            if (version.read<int>('user_version') >= 2) return;
+            await migrator.addColumn(feedSources, feedSources.sortPosition);
+            await migrator.addColumn(feedSources, feedSources.refreshRevision);
+            await customStatement(
+                'UPDATE feed_sources SET sort_position = rowid');
+            await customStatement('PRAGMA user_version = 2');
+          });
+        },
         onCreate: (Migrator migrator) async {
           await migrator.createAll();
           await customStatement(
@@ -165,7 +189,9 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   Future<List<FeedSource>> loadFeeds() async {
-    final rows = await select(feedSources).get();
+    final rows = await (select(feedSources)
+          ..orderBy([(table) => OrderingTerm.asc(table.sortPosition)]))
+        .get();
     return rows.map<FeedSource>(_feedFromRow).toList(growable: false);
   }
 
@@ -238,6 +264,149 @@ class LibraryDatabase extends _$LibraryDatabase {
     });
   }
 
+  Future<int> _nextRevision() async {
+    final rows = await customWriteReturning(
+      "INSERT INTO storage_metadata (key, value) VALUES ('refresh_revision', '1') "
+      "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 "
+      "RETURNING CAST(value AS INTEGER) AS revision",
+      updates: {storageMetadata},
+    );
+    return rows.single.read<int>('revision');
+  }
+
+  Future<Article?> updateArticleFlags(
+    String id, {
+    ArticleReadState? readState,
+    bool? starred,
+    bool? savedForLater,
+  }) async {
+    final rows = await (update(articles)..where((table) => table.id.equals(id)))
+        .writeReturning(ArticlesCompanion(
+      readState: Value.absentIfNull(readState?.name),
+      starred: Value.absentIfNull(starred),
+      savedForLater: Value.absentIfNull(savedForLater),
+    ));
+    return rows.isEmpty ? null : _articleFromRow(rows.single);
+  }
+
+  Future<void> _ensureAvailableUrl(String url, String id) async {
+    final match = await (select(feedSources)
+          ..where((table) => table.url.equals(url) & table.id.equals(id).not())
+          ..limit(1))
+        .getSingleOrNull();
+    if (match != null) throw StateError('Feed URL already in use: $url');
+  }
+
+  Future<void> writeFeed(
+    FeedSource feed, {
+    FeedSource? original,
+    List<Article>? fetchedArticles,
+  }) =>
+      transaction(() async {
+        final query = select(feedSources)
+          ..where((table) => table.id.equals(feed.id));
+        if (original == null) {
+          await _ensureAvailableUrl(feed.url, feed.id);
+          final first = await (select(feedSources)
+                ..orderBy([(table) => OrderingTerm.asc(table.sortPosition)])
+                ..limit(1))
+              .getSingleOrNull();
+          await into(feedSources).insert(_feedCompanion(feed).copyWith(
+            sortPosition: Value((first?.sortPosition ?? 0) - 1),
+            refreshRevision: Value(await _nextRevision()),
+          ));
+        } else {
+          final current = await query.getSingleOrNull();
+          if (current == null ||
+              original.id != feed.id ||
+              current.url != original.url) {
+            throw StateError('Subscription changed while editing.');
+          }
+          final urlChanged = feed.url != original.url;
+          if (urlChanged) {
+            await _ensureAvailableUrl(feed.url, feed.id);
+            if (fetchedArticles == null) {
+              throw ArgumentError('A changed URL requires a fetch result.');
+            }
+            await (delete(storageMetadata)
+                  ..where((table) =>
+                      table.key.equals('$_autoRefreshAttemptPrefix${feed.id}')))
+                .go();
+          }
+          await (update(feedSources)
+                ..where((table) => table.id.equals(feed.id)))
+              .write(
+            FeedSourcesCompanion(
+              title: feed.title == original.title
+                  ? const Value.absent()
+                  : Value(feed.title),
+              url: urlChanged ? Value(feed.url) : const Value.absent(),
+              autoRefreshEnabled:
+                  feed.autoRefreshEnabled == original.autoRefreshEnabled
+                      ? const Value.absent()
+                      : Value(feed.autoRefreshEnabled),
+              notificationEnabled:
+                  feed.notificationEnabled == original.notificationEnabled
+                      ? const Value.absent()
+                      : Value(feed.notificationEnabled),
+              autoRefreshIntervalMinutes: feed.autoRefreshIntervalMinutes ==
+                      original.autoRefreshIntervalMinutes
+                  ? const Value.absent()
+                  : Value(feed.autoRefreshIntervalMinutes),
+              siteUrl: urlChanged ? Value(feed.siteUrl) : const Value.absent(),
+              iconUrl: urlChanged ? Value(feed.iconUrl) : const Value.absent(),
+              lastAutoRefreshAttemptAt:
+                  urlChanged ? const Value(null) : const Value.absent(),
+            ),
+          );
+        }
+        if (fetchedArticles != null) {
+          final current = _feedFromRow(await query.getSingle());
+          await mergeManualRefreshResults(refreshes: [
+            (
+              source: current,
+              fetchedTitle: feed.title,
+              fetchedSiteUrl: null,
+              fetchedIconUrl: null,
+              articles: fetchedArticles,
+            )
+          ], fetchedAt: feed.lastFetchedAt!);
+        }
+      });
+
+  Future<void> deleteFeed(String id) => transaction(() async {
+        await (delete(feedSources)..where((table) => table.id.equals(id))).go();
+        await (delete(articles)..where((table) => table.sourceId.equals(id))).go();
+        await (delete(storageMetadata)
+              ..where((table) => table.key.equals('$_autoRefreshAttemptPrefix$id')))
+            .go();
+      });
+
+  Future<void> moveFeed(String id, {String? beforeId}) => transaction(() async {
+        final rows = await (select(feedSources)
+              ..orderBy([(table) => OrderingTerm.asc(table.sortPosition)]))
+            .get();
+        final from = rows.indexWhere((row) => row.id == id);
+        final to = beforeId == null
+            ? rows.length
+            : rows.indexWhere((row) => row.id == beforeId);
+        if (from < 0 || to < 0 || from == to) return;
+        final positions = [for (final row in rows) row.sortPosition];
+        final moved = rows.removeAt(from);
+        rows.insert(to > from ? to - 1 : to, moved);
+        await batch((batch) {
+          for (final (index, row) in rows.indexed) {
+            if (row.sortPosition != positions[index]) {
+              batch.update(
+                feedSources,
+                FeedSourcesCompanion(sortPosition: Value(positions[index])),
+                where: (table) => table.id.equals(row.id),
+              );
+            }
+          }
+        });
+      });
+
   Future<void> saveFeeds(List<FeedSource> feeds) async {
     await transaction(() => _replaceFeeds(feeds));
   }
@@ -284,6 +453,7 @@ class LibraryDatabase extends _$LibraryDatabase {
           continue;
         }
         if (current == null ||
+            current.refreshRevision != candidate.refreshRevision ||
             current.url != candidate.url ||
             current.enabled != candidate.enabled ||
             current.autoRefreshEnabled != candidate.autoRefreshEnabled ||
@@ -437,6 +607,7 @@ class LibraryDatabase extends _$LibraryDatabase {
         final FeedSource? current = feedsById[attemptedSource.id];
         if (!settingsUnchanged ||
             current == null ||
+            current.refreshRevision != attemptedSource.refreshRevision ||
             current.url != attemptedSource.url ||
             current.enabled != attemptedSource.enabled ||
             current.autoRefreshEnabled != attemptedSource.autoRefreshEnabled ||
@@ -459,6 +630,7 @@ class LibraryDatabase extends _$LibraryDatabase {
             : attemptedAt;
         final String? fetchedTitle = refresh.fetchedTitle?.trim();
         final FeedSource updatedSource = current.copyWith(
+          refreshRevision: await _nextRevision(),
           title: current.title.trim().isEmpty &&
                   fetchedTitle != null &&
                   fetchedTitle.isNotEmpty
@@ -618,6 +790,7 @@ class LibraryDatabase extends _$LibraryDatabase {
         final FeedSource requestedSource = refresh.source;
         final FeedSource? current = feedsById[requestedSource.id];
         if (current == null ||
+            current.refreshRevision != requestedSource.refreshRevision ||
             current.url != requestedSource.url ||
             current.enabled != requestedSource.enabled ||
             !_sameInstant(current.lastFetchedAt, requestedSource.lastFetchedAt)) {
@@ -626,6 +799,7 @@ class LibraryDatabase extends _$LibraryDatabase {
 
         final String? fetchedTitle = refresh.fetchedTitle?.trim();
         final FeedSource updatedSource = current.copyWith(
+          refreshRevision: await _nextRevision(),
           title: current.title.trim().isEmpty &&
                   fetchedTitle != null &&
                   fetchedTitle.isNotEmpty
@@ -786,7 +960,13 @@ class LibraryDatabase extends _$LibraryDatabase {
     bool markLegacyImportCompleted = false,
   }) async {
     await transaction(() async {
-      await _replaceFeeds(feeds);
+      final revision = await _nextRevision();
+      await _replaceFeeds(
+          [for (final feed in feeds) feed.copyWith(refreshRevision: revision)]);
+      await (delete(storageMetadata)
+            ..where((table) =>
+                table.key.like('auto!_refresh!_attempt:%', escapeChar: '!')))
+          .go();
       await _replaceArticles(articles);
       if (markLegacyImportCompleted) {
         await into(storageMetadata).insert(
@@ -808,7 +988,10 @@ class LibraryDatabase extends _$LibraryDatabase {
     await batch((Batch batch) {
       batch.insertAll(
         feedSources,
-        feeds.map(_feedCompanion).toList(growable: false),
+        [
+          for (final (index, feed) in feeds.indexed)
+            _feedCompanion(feed).copyWith(sortPosition: Value(index))
+        ],
       );
     });
   }
@@ -840,6 +1023,7 @@ class LibraryDatabase extends _$LibraryDatabase {
       id: feed.id,
       title: feed.title,
       url: feed.url,
+      refreshRevision: Value(feed.refreshRevision),
       siteUrl: Value<String?>(feed.siteUrl),
       iconUrl: Value<String?>(feed.iconUrl),
       folderId: Value<String?>(feed.folderId),
@@ -876,6 +1060,7 @@ class LibraryDatabase extends _$LibraryDatabase {
       id: row.id,
       title: row.title,
       url: row.url,
+      refreshRevision: row.refreshRevision,
       siteUrl: row.siteUrl,
       iconUrl: row.iconUrl,
       folderId: row.folderId,
