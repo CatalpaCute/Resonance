@@ -205,9 +205,13 @@ void main() {
         articles: [],
         settings: settings,
       );
-      handler = (request) async => request.url.path == '/one'
-          ? http.Response('', 429, headers: {'retry-after': '900'})
-          : _rss('two');
+      late DateTime retryDeadline;
+      handler = (request) async {
+        if (request.url.path != '/one') return _rss('two');
+        // Retry-After starts at the response, before the failure is persisted.
+        retryDeadline = DateTime.now().toUtc().add(const Duration(seconds: 900));
+        return http.Response('', 429, headers: {'retry-after': '900'});
+      };
       final engine = AutoRefreshEngine(store: store, rssService: network());
       final result = await engine.refreshPersistedDueFeeds();
       expect(result.attemptedCount, 2);
@@ -215,12 +219,7 @@ void main() {
       final state = await store.loadRefreshSchedule();
       final failed = state.feeds.first;
       expect(failed.sync.consecutiveFailures, 1);
-      expect(
-        failed.sync.nextRetryAt!
-            .difference(failed.sync.lastCheckedAt!)
-            .inSeconds,
-        greaterThanOrEqualTo(900),
-      );
+      expect(failed.sync.nextRetryAt!.isBefore(retryDeadline), isFalse);
       expect(engine.dueFeeds(settings: settings, feeds: [failed]), isEmpty);
       handler = (request) async => _rss('one');
       final retry = AutoRefreshEngine(store: store, rssService: network());
