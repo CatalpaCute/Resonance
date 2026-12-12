@@ -26,13 +26,17 @@ class AccountCoordinator {
   ContentSyncService get _contentSyncService => services().contentService;
   CurrentUserSession _currentUserSession = const CurrentUserSession.signedOut();
   UserProfile? _currentUser;
+  int _sessionVersion = 0;
+  int get sessionVersion => _sessionVersion;
+  bool isCurrent(int version) => activity.ready && version == _sessionVersion;
   bool syncingPendingAccountState = false;
   bool get isSignedIn => _currentUserSession.isSignedIn;
   UserProfile? get currentUser => _currentUser;
 
-  Future<void> saveCurrentProfile(UserProfile profile) async {
+  Future<void> saveCurrentProfile(int version, UserProfile profile) async {
+    if (!isCurrent(version)) return;
     await _store.saveUserProfile(profile);
-    _currentUser = profile;
+    if (isCurrent(version)) _currentUser = profile;
   }
 
   String get currentIdentityCodeDisplay =>
@@ -46,6 +50,7 @@ class AccountCoordinator {
   }
 
   Future<void> generateIdentityAndSignIn() async {
+    final version = sessionVersion;
     if (!_ensureIdentitySyncConfigured()) {
       return;
     }
@@ -81,12 +86,14 @@ class AccountCoordinator {
         }
       }
 
+      if (!isCurrent(version)) return;
       if (createdUser == null) {
         final UserProfile offlineProfile = await _createOfflinePendingUser(
           identityCode: offlineCandidateIdentityCode ?? generateIdentityCode(),
           initialUserName: initialUserName,
         );
         await _activateUserSession(
+          version,
           offlineProfile,
           statusMessage: messages().accountGeneratedOfflinePendingMessage,
         );
@@ -100,6 +107,7 @@ class AccountCoordinator {
         syncMessage: messages().accountRegistrationCompletedMessage,
       );
       await _activateUserSession(
+        version,
         profile,
         statusMessage: messages().accountGeneratedAndSignedInMessage,
       );
@@ -107,6 +115,7 @@ class AccountCoordinator {
   }
 
   Future<void> signInWithIdentityCode(String rawCode) async {
+    final version = sessionVersion;
     final String identityCode = rawCode.trim();
     if (!isValidIdentityCode(identityCode)) {
       activity.error = activity.strings.accountIdentityCodeInvalid;
@@ -122,6 +131,7 @@ class AccountCoordinator {
       final CloudUserLookupResult result = await _identitySyncService.getUser(
         identityCode,
       );
+      if (!isCurrent(version)) return;
       if (!result.exists) {
         activity.error = messages().identityCodeNotFoundMessage;
         return;
@@ -134,6 +144,7 @@ class AccountCoordinator {
         syncMessage: messages().accountLoginLoadedMessage,
       );
       await _activateUserSession(
+        version,
         profile,
         statusMessage: messages().accountSignedInMessage,
       );
@@ -144,6 +155,7 @@ class AccountCoordinator {
     if (!activity.ready) return;
     activity.error = null;
     try {
+      _sessionVersion++;
       _currentUserSession = const CurrentUserSession.signedOut();
       _currentUser = null;
       await _store.clearCurrentUserSession();
@@ -155,6 +167,7 @@ class AccountCoordinator {
   }
 
   Future<void> updateUserDisplayName(String value) async {
+    final version = sessionVersion;
     final UserProfile? profile = _currentUser;
     if (profile == null) {
       return;
@@ -170,6 +183,7 @@ class AccountCoordinator {
         updatedAt: DateTime.now(),
       );
       await _store.saveUserProfile(nextProfile);
+      if (!isCurrent(version)) return;
       _currentUser = nextProfile;
       activity.changed();
 
@@ -178,6 +192,7 @@ class AccountCoordinator {
           profile.identityCode,
           normalizedUserName,
         );
+        if (!isCurrent(version)) return;
         nextProfile = await persistUserProfile(
           nextProfile.copyWith(
             lastCloudSyncAt: DateTime.now(),
@@ -187,9 +202,11 @@ class AccountCoordinator {
             pendingCloudProfileSync: false,
           ),
         );
+        if (!isCurrent(version)) return;
         _currentUser = nextProfile;
         activity.status = messages().accountDisplayNameUpdatedMessage;
       } on CloudServiceException catch (error) {
+        if (!isCurrent(version)) return;
         nextProfile = await persistUserProfile(
           nextProfile.copyWith(
             lastCloudSyncStatus: CloudSyncStatus.failed,
@@ -197,6 +214,7 @@ class AccountCoordinator {
             pendingCloudProfileSync: true,
           ),
         );
+        if (!isCurrent(version)) return;
         _currentUser = nextProfile;
         activity.error = messages().cloudOperationMessage(
           error,
@@ -208,6 +226,7 @@ class AccountCoordinator {
 
   Future<void> pickAndSaveUserAvatar() async {
     if (!activity.ready) return;
+    final version = sessionVersion;
     final UserProfile? profile = _currentUser;
     if (profile == null) {
       return;
@@ -235,6 +254,7 @@ class AccountCoordinator {
       final Uint8List avatarBytes = AvatarProcessor(
         activity.strings.accountAvatarUnsupported,
       ).centerSquare(await pickedFile.readAsBytes());
+      if (!isCurrent(version)) return;
       final String avatarPath = await _store.saveUserAvatar(
         profile.identityCode,
         avatarBytes,
@@ -248,6 +268,7 @@ class AccountCoordinator {
           lastCloudSyncMessage: messages().accountAvatarPendingSyncMessage,
         ),
       );
+      if (!isCurrent(version)) return;
       _currentUser = nextProfile;
       activity.status = activity.strings.accountAvatarUpdated;
       triggerPendingSync();
@@ -260,27 +281,31 @@ class AccountCoordinator {
   }
 
   Future<void> load() async {
-    _currentUserSession = await _store.loadCurrentUserSession();
-    final String? identityCode = _currentUserSession.identityCode;
-    if (identityCode == null || identityCode.isEmpty) {
-      _currentUser = null;
-      return;
-    }
-
-    _currentUser =
-        await _store.loadUserProfile(identityCode) ??
-        await _createLocalUserProfile(identityCode);
+    final version = _sessionVersion;
+    final session = await _store.loadCurrentUserSession();
+    final id = session.identityCode;
+    final profile = id == null || id.isEmpty
+        ? null
+        : await _store.loadUserProfile(id) ?? await _createLocalUserProfile(id);
+    if (version != _sessionVersion) return;
+    if (id != _currentUserSession.identityCode) _sessionVersion++;
+    _currentUserSession = session;
+    _currentUser = profile;
   }
 
   Future<void> _activateUserSession(
+    int version,
     UserProfile profile, {
     required String statusMessage,
   }) async {
+    if (!isCurrent(version)) return;
     activity.error = null;
     final CurrentUserSession session = CurrentUserSession(
       identityCode: profile.identityCode,
     );
     await _store.saveCurrentUserSession(session);
+    if (!isCurrent(version)) return;
+    _sessionVersion++;
     _currentUserSession = session;
     _currentUser = profile;
     activity.status = statusMessage;
@@ -289,18 +314,27 @@ class AccountCoordinator {
   Future<void> runUserBusyTask(
     Future<void> Function() action, {
     String? onCloudErrorFallback,
-  }) => activity.run(
-    null,
-    action,
-    describeError: (error) => error is CloudServiceException
-        ? messages().cloudOperationMessage(
-            error,
-            fallback:
-                onCloudErrorFallback ??
-                activity.strings.accountCloudUnavailable,
-          )
-        : error.toString(),
-  );
+  }) {
+    final version = sessionVersion;
+    return activity.run(
+      null,
+      () async {
+        try {
+          await action();
+        } catch (_) {
+          if (isCurrent(version)) rethrow;
+        }
+      },
+      describeError: (error) => error is CloudServiceException
+          ? messages().cloudOperationMessage(
+              error,
+              fallback:
+                  onCloudErrorFallback ??
+                  activity.strings.accountCloudUnavailable,
+            )
+          : error.toString(),
+    );
+  }
 
   bool _ensureIdentitySyncConfigured() {
     if (_identitySyncService.isConfigured) {
@@ -403,6 +437,7 @@ class AccountCoordinator {
       return;
     }
 
+    final version = sessionVersion;
     syncingPendingAccountState = true;
     try {
       UserProfile profile = currentProfile;
@@ -421,6 +456,7 @@ class AccountCoordinator {
             rethrow;
           }
         }
+        if (!isCurrent(version)) return;
         profile = await persistUserProfile(
           profile.copyWith(
             pendingCloudCreate: false,
@@ -437,6 +473,7 @@ class AccountCoordinator {
           profile.identityCode,
           normalizedUserName,
         );
+        if (!isCurrent(version)) return;
         profile = await persistUserProfile(
           profile.copyWith(pendingCloudProfileSync: false),
         );
@@ -454,11 +491,13 @@ class AccountCoordinator {
             'image/jpeg',
           );
         }
+        if (!isCurrent(version)) return;
         profile = await persistUserProfile(
           profile.copyWith(pendingCloudAvatarSync: false),
         );
       }
 
+      if (!isCurrent(version)) return;
       final bool hasRemainingPending = profile.hasPendingAccountSync;
       profile = await persistUserProfile(
         profile.copyWith(
@@ -471,11 +510,13 @@ class AccountCoordinator {
               : messages().accountCloudAutoSyncCompletedMessage,
         ),
       );
-      _currentUser = profile;
+      if (isCurrent(version)) _currentUser = profile;
     } on CloudServiceException catch (error) {
+      if (!isCurrent(version)) return;
       final UserProfile? latest = _currentUser;
       if (latest != null) {
-        _currentUser = await persistUserProfile(
+        await saveCurrentProfile(
+          version,
           latest.copyWith(
             lastCloudSyncStatus: CloudSyncStatus.failed,
             lastCloudSyncMessage: messages().cloudOperationMessage(

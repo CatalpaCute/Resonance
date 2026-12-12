@@ -36,6 +36,8 @@ class CloudSyncCoordinator {
   ContentSyncService get _contentSyncService =>
       account.services().contentService;
   Timer? _contentCloudSyncDebounceTimer;
+  // An upload can acknowledge only the snapshot it started with.
+  int _contentVersion = 0;
   bool _contentCloudSyncPending = false;
   bool _syncingContentCloudAutoSync = false;
   bool _downloadingContentFromCloud = false;
@@ -51,14 +53,18 @@ class CloudSyncCoordinator {
       return;
     }
 
+    final session = account.sessionVersion;
+    final version = _contentVersion;
     await account.runUserBusyTask(() async {
       await _uploadCurrentContentToCloud(
         profile,
         includeAvatar: true,
         syncIdentityIfNeeded: messages().usesPrivateIdentityCloud,
       );
+      if (!account.isCurrent(session)) return;
       await account.saveCurrentProfile(
-        profile.copyWith(
+        session,
+        account.currentUser!.copyWith(
           lastCloudSyncAt: DateTime.now(),
           lastCloudSyncStatus: CloudSyncStatus.synced,
           lastCloudSyncMessage: messages().cloudUploadCompletedMessage,
@@ -68,7 +74,8 @@ class CloudSyncCoordinator {
           updatedAt: DateTime.now(),
         ),
       );
-      _contentCloudSyncPending = false;
+      if (!account.isCurrent(session)) return;
+      _contentCloudSyncPending = version != _contentVersion;
       activity.status = messages().cloudUploadCompletedMessage;
     }, onCloudErrorFallback: messages().cloudUploadFailedMessage);
   }
@@ -89,6 +96,8 @@ class CloudSyncCoordinator {
       return;
     }
 
+    final session = account.sessionVersion;
+    final version = _contentVersion;
     await account.runUserBusyTask(() async {
       _downloadingContentFromCloud = true;
       CloudUserLookupResult? identityResult;
@@ -114,16 +123,20 @@ class CloudSyncCoordinator {
       final List<Article> downloadedArticles = _decodeCloudArticlesPayload(
         articlesPayload,
       );
+      if (!account.isCurrent(session)) return;
       final UserProfile refreshedProfile =
           await _buildProfileWithDownloadedAvatar(profile, avatarBytes);
 
+      if (!account.isCurrent(session)) return;
       await _store.replaceLibrary(
         feeds: downloadedFeeds,
         articles: downloadedArticles,
       );
       await reload();
       activity.changed();
+      if (!account.isCurrent(session)) return;
       await account.saveCurrentProfile(
+        session,
         refreshedProfile.copyWith(
           displayName: identityResult?.userName == null
               ? refreshedProfile.displayName
@@ -137,10 +150,12 @@ class CloudSyncCoordinator {
           updatedAt: DateTime.now(),
         ),
       );
-      _contentCloudSyncPending = false;
+      if (!account.isCurrent(session)) return;
+      _contentCloudSyncPending = version != _contentVersion;
       activity.status = messages().cloudDownloadCompletedMessage;
     }, onCloudErrorFallback: messages().cloudDownloadFailedMessage);
     _downloadingContentFromCloud = false;
+    if (version != _contentVersion) trigger();
   }
 
   Future<void> downloadCurrentUserFromOfficialCloud() {
@@ -152,27 +167,33 @@ class CloudSyncCoordinator {
     required bool includeAvatar,
     required bool syncIdentityIfNeeded,
   }) async {
+    final session = account.sessionVersion;
+    final services = account.services();
     if (syncIdentityIfNeeded) {
-      final CloudUserLookupResult userLookup = await _identitySyncService
+      final CloudUserLookupResult userLookup = await services.identityService
           .getUser(profile.identityCode);
+      if (!account.isCurrent(session)) return;
       if (!userLookup.exists) {
-        await _identitySyncService.createUser(
+        await services.identityService.createUser(
           profile.identityCode,
           account.normalizeCloudUserName(profile.displayName),
         );
       } else {
-        await _identitySyncService.updateUser(
+        await services.identityService.updateUser(
           profile.identityCode,
           account.normalizeCloudUserName(profile.displayName),
         );
       }
     }
+    if (!account.isCurrent(session)) return;
     final snapshot = await _store.load();
-    await _contentSyncService.uploadFeeds(
+    if (!account.isCurrent(session)) return;
+    await services.contentService.uploadFeeds(
       profile.identityCode,
       buildCloudFeedsPayload(profile.identityCode, snapshot.feeds),
     );
-    await _contentSyncService.uploadArticles(
+    if (!account.isCurrent(session)) return;
+    await services.contentService.uploadArticles(
       profile.identityCode,
       buildCloudArticlesPayload(profile.identityCode, snapshot.articles),
     );
@@ -181,7 +202,8 @@ class CloudSyncCoordinator {
     }
     final File avatarFile = File(profile.avatarPath!);
     if (await avatarFile.exists()) {
-      await _contentSyncService.uploadAvatar(
+      if (!account.isCurrent(session)) return;
+      await services.contentService.uploadAvatar(
         profile.identityCode,
         await avatarFile.readAsBytes(),
         'image/jpeg',
@@ -190,6 +212,7 @@ class CloudSyncCoordinator {
   }
 
   void contentChanged() {
+    _contentVersion++;
     _contentCloudSyncPending = true;
     _scheduleContentAutoSync();
   }
@@ -249,6 +272,8 @@ class CloudSyncCoordinator {
       return;
     }
 
+    final session = account.sessionVersion;
+    final version = _contentVersion;
     _syncingContentCloudAutoSync = true;
     try {
       await _uploadCurrentContentToCloud(
@@ -256,19 +281,24 @@ class CloudSyncCoordinator {
         includeAvatar: false,
         syncIdentityIfNeeded: false,
       );
-      _contentCloudSyncPending = false;
+      if (!account.isCurrent(session)) return;
       await account.saveCurrentProfile(
-        profile.copyWith(
+        session,
+        account.currentUser!.copyWith(
           lastCloudSyncAt: DateTime.now(),
           lastCloudSyncStatus: CloudSyncStatus.synced,
           lastCloudSyncMessage: messages().cloudContentAutoSyncCompletedMessage,
         ),
       );
+      if (!account.isCurrent(session)) return;
+      _contentCloudSyncPending = version != _contentVersion;
       activity.status = messages().cloudContentAutoSyncCompletedMessage;
     } on CloudServiceException catch (error) {
+      if (!account.isCurrent(session)) return;
       final UserProfile? latest = account.currentUser;
       if (latest != null) {
         await account.saveCurrentProfile(
+          session,
           latest.copyWith(
             lastCloudSyncStatus: CloudSyncStatus.failed,
             lastCloudSyncMessage: messages().cloudOperationMessage(
@@ -283,9 +313,10 @@ class CloudSyncCoordinator {
         fallback: messages().cloudContentAutoSyncFailedMessage,
       );
     } catch (error) {
-      activity.error = '$error';
+      if (account.isCurrent(session)) activity.error = '$error';
     } finally {
       _syncingContentCloudAutoSync = false;
+      if (version != _contentVersion) trigger();
       activity.changed();
     }
   }
