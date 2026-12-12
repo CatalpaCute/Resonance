@@ -780,6 +780,15 @@ class _ReaderHomeState extends State<ReaderHome> {
                                                         onClose: controller
                                                             .clearStatus,
                                                       ),
+                                                    if (controller.canCancelManualRefresh)
+                                                      Align(
+                                                        alignment: Alignment.centerRight,
+                                                        child: TextButton.icon(
+                                                          onPressed: controller.cancelManualRefresh,
+                                                          icon: const Icon(Icons.stop_circle_outlined),
+                                                          label: Text(context.strings.cancelRefresh),
+                                                        ),
+                                                      ),
                                                     Expanded(
                                                       child: showPhoneBottomNavigation
                                                           ? _buildPhonePagedWorkspace(

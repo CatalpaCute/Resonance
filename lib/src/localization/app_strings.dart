@@ -81,6 +81,28 @@ class AppStrings {
     }
   }
 
+  String get refreshPresets => _text(zhCn: '刷新方案', zhHant: '重新整理方案', en: 'Refresh presets');
+  String get refreshManualPreset => _text(zhCn: '仅手动', zhHant: '僅手動', en: 'Manual');
+  String get refreshFrequentPreset => _text(zhCn: '每小时', zhHant: '每小時', en: 'Hourly');
+  String get refreshBalancedPreset => _text(zhCn: '每3小时', zhHant: '每3小時', en: 'Every 3 hours');
+  String get refreshDailyPreset => _text(zhCn: '每天', zhHant: '每天', en: 'Daily');
+  String get refreshPresetHint => _text(zhCn: '后台执行时间受系统限制，可随时更改。', zhHant: '背景執行時間受系統限制，可隨時更改。', en: 'Background timing depends on your system. Change this anytime.');
+  String get cancelRefresh => _text(zhCn: '取消刷新', zhHant: '取消重新整理', en: 'Cancel refresh');
+  String get refreshCancelled => _text(zhCn: '已取消刷新', zhHant: '已取消重新整理', en: 'Refresh cancelled');
+  String get refreshSkipped => _text(zhCn: '订阅已变更，跳过旧刷新结果', zhHant: '訂閱已變更，略過舊結果', en: 'Feed changed; stale refresh skipped');
+  String get discoverFeeds => _text(zhCn: '发现网站订阅', zhHant: '尋找網站訂閱', en: 'Discover website feeds');
+  String get discoveringFeeds => _text(zhCn: '正在发现订阅…', zhHant: '正在尋找訂閱…', en: 'Discovering feeds…');
+  String get noFeedsDiscovered => _text(zhCn: '未发现 RSS / Atom 订阅', zhHant: '未找到 RSS / Atom 訂閱', en: 'No RSS / Atom feeds found');
+  String get opmlImport => _text(zhCn: '导入 OPML', zhHant: '匯入 OPML', en: 'Import OPML');
+  String get opmlExport => _text(zhCn: '导出 OPML', zhHant: '匯出 OPML', en: 'Export OPML');
+  String get opmlPreview => _text(zhCn: '选择要导入的订阅', zhHant: '選擇要匯入的訂閱', en: 'Choose subscriptions to import');
+  String get opmlEmpty => _text(zhCn: '没有新的订阅', zhHant: '沒有新的訂閱', en: 'No new subscriptions');
+  String get opmlCopied => _text(zhCn: 'OPML 已复制到剪贴板', zhHant: 'OPML 已複製到剪貼簿', en: 'OPML copied to clipboard');
+  String get opmlSaved => _text(zhCn: 'OPML 已导出', zhHant: 'OPML 已匯出', en: 'OPML exported');
+  String opmlImported(int count) => _text(zhCn: '已导入 $count 个订阅', zhHant: '已匯入 $count 個訂閱', en: 'Imported $count subscriptions');
+  String get opmlSelectAll => _text(zhCn: '全选', zhHant: '全選', en: 'Select all');
+  String get opmlClearSelection => _text(zhCn: '取消全选', zhHant: '取消全選', en: 'Clear selection');
+
   String get appName => _text(
         zhCn: AppBrand.nameZhCn,
         zhHant: AppBrand.nameZhHant,

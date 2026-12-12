@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsstool/src/models/app_route.dart';
+import 'package:rsstool/src/models/feed_source.dart';
 import 'package:rsstool/src/models/recommended_feed.dart';
 import 'package:rsstool/src/services/cloud_service_router.dart';
 import 'package:rsstool/src/services/json_store.dart';
@@ -20,7 +21,8 @@ class _StubRssService extends RssService {
   int fetchCalls = 0;
 
   @override
-  Future<ParsedFeedResult> fetchFeed(String url) async {
+  Future<ParsedFeedResult> fetchSubscription(FeedSource source) async {
+    final url = source.url;
     fetchCalls += 1;
     final ParsedFeedResult? result = responses[url];
     if (result == null) {

@@ -1,10 +1,16 @@
+import 'dart:convert';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 import '../../localization/app_strings.dart';
 import '../../models/feed_source.dart';
 import '../../models/reader_settings.dart';
 import '../../services/subscription_notification_service.dart';
+import '../../services/opml_service.dart';
+import '../../services/rss_service.dart';
 import '../../state/reader_controller.dart';
 import '../../theme/app_theme.dart';
 import '../widgets/auto_refresh_interval_picker.dart';
@@ -44,6 +50,189 @@ class _AddSourceViewState extends State<AddSourceView> {
     _urlController.dispose();
     _titleController.dispose();
     super.dispose();
+  }
+
+  bool _opmlBusy = false;
+  bool _discovering = false;
+
+  void _opmlMessage(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _discover() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    setState(() => _discovering = true);
+    try {
+      final List<FeedDiscoveryCandidate> found =
+          await widget.controller.discoverFeeds(_urlController.text);
+      if (!mounted) {
+        return;
+      }
+      final AppStrings strings = context.strings;
+      if (found.isEmpty) {
+        _opmlMessage(strings.noFeedsDiscovered);
+        return;
+      }
+      final FeedDiscoveryCandidate? selected = await showDialog<FeedDiscoveryCandidate>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: Text(strings.discoverFeeds),
+          children: found.map((candidate) => SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, candidate),
+            child: ListTile(
+              title: Text(candidate.title),
+              subtitle: Text(candidate.url),
+            ),
+          )).toList(),
+        ),
+      );
+      if (selected != null && mounted) {
+        _urlController.text = selected.url;
+        if (_titleController.text.trim().isEmpty && selected.title != selected.url) {
+          _titleController.text = selected.title;
+        }
+      }
+    } on Object catch (error) {
+      _opmlMessage(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _discovering = false);
+      }
+    }
+  }
+
+  Future<void> _importOpml() async {
+    setState(() => _opmlBusy = true);
+    try {
+      final XFile? file = await openFile(acceptedTypeGroups: <XTypeGroup>[
+        const XTypeGroup(label: 'OPML', extensions: <String>['opml', 'xml'],
+            mimeTypes: <String>['text/xml', 'application/xml', 'text/x-opml'],
+            uniformTypeIdentifiers: <String>['public.xml', 'public.data']),
+      ]);
+      if (file == null || !mounted) {
+        return;
+      }
+      if (await file.length() > OpmlService.maxBytes) {
+        throw const FormatException('OPML file exceeds 5 MiB.');
+      }
+      final Set<String> existing = <String>{};
+      for (final FeedSource feed in widget.controller.feeds) {
+        try {
+          existing.add(OpmlService.normalizeUrl(feed.url));
+        } on FormatException {
+          existing.add(feed.url);
+        }
+      }
+      final List<OpmlEntry> entries = OpmlService().parse(await file.readAsBytes())
+          .where((entry) => !existing.contains(entry.url)).toList();
+      if (!mounted) {
+        return;
+      }
+      final AppStrings strings = context.strings;
+      if (entries.isEmpty) {
+        _opmlMessage(strings.opmlEmpty);
+        return;
+      }
+      final Set<OpmlEntry> selected = entries.toSet();
+      final List<OpmlEntry>? confirmed = await showDialog<List<OpmlEntry>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: Text(strings.opmlPreview),
+            content: SizedBox(
+              width: 520,
+              height: 360,
+              child: Column(children: <Widget>[
+                Row(children: <Widget>[
+                  TextButton(onPressed: () => setDialogState(() => selected.addAll(entries)),
+                      child: Text(strings.opmlSelectAll)),
+                  TextButton(onPressed: () => setDialogState(selected.clear),
+                      child: Text(strings.opmlClearSelection)),
+                ]),
+                Expanded(child: ListView.builder(
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final OpmlEntry entry = entries[index];
+                    return CheckboxListTile(
+                      value: selected.contains(entry),
+                      title: Text(entry.title),
+                      subtitle: Text(<String>[...entry.groups, entry.url].join(' / ')),
+                      onChanged: (value) => setDialogState(() {
+                        if (value == true) {
+                          selected.add(entry);
+                        } else {
+                          selected.remove(entry);
+                        }
+                      }),
+                    );
+                  },
+                )),
+              ]),
+            ),
+            actions: <Widget>[
+              TextButton(onPressed: () => Navigator.pop(dialogContext),
+                  child: Text(MaterialLocalizations.of(context).cancelButtonLabel)),
+              FilledButton(
+                onPressed: selected.isEmpty ? null : () => Navigator.pop(
+                    dialogContext, entries.where(selected.contains).toList()),
+                child: Text('${strings.opmlImport} (${selected.length})'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != null && mounted) {
+        final int count = await widget.controller.importOpmlEntries(confirmed);
+        _opmlMessage(widget.controller.errorMessage ?? strings.opmlImported(count));
+      }
+    } on Object catch (error) {
+      _opmlMessage(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _opmlBusy = false);
+      }
+    }
+  }
+
+  Future<void> _exportOpml() async {
+    setState(() => _opmlBusy = true);
+    try {
+      final String xml = await widget.controller.exportOpml();
+      if (!mounted) {
+        return;
+      }
+      final AppStrings strings = context.strings;
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        final bool? saved = await const MethodChannel('resonance/opml')
+            .invokeMethod<bool>('export', Uint8List.fromList(utf8.encode(xml)));
+        if (saved == true) {
+          _opmlMessage(strings.opmlSaved);
+        }
+      } else if (kIsWeb || defaultTargetPlatform == TargetPlatform.iOS) {
+        // file_selector does not expose a save dialog on these targets.
+        await Clipboard.setData(ClipboardData(text: xml));
+        _opmlMessage(strings.opmlCopied);
+      } else {
+        final FileSaveLocation? location = await getSaveLocation(
+          suggestedName: 'resonance-subscriptions.opml',
+        );
+        if (location != null) {
+          await XFile.fromData(Uint8List.fromList(utf8.encode(xml)), mimeType: 'text/x-opml')
+              .saveTo(location.path);
+          _opmlMessage(strings.opmlSaved);
+        }
+      }
+    } on Object catch (error) {
+      _opmlMessage(error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _opmlBusy = false);
+      }
+    }
   }
 
   @override
@@ -97,6 +286,19 @@ class _AddSourceViewState extends State<AddSourceView> {
                     style: theme.textTheme.titleMedium,
                   ),
                   const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                    OutlinedButton.icon(
+                      onPressed: _opmlBusy || widget.controller.isBusy ? null : _importOpml,
+                      icon: const Icon(Icons.file_open_outlined),
+                      label: Text(strings.opmlImport),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _opmlBusy || widget.controller.isBusy ? null : _exportOpml,
+                      icon: const Icon(Icons.file_download_outlined),
+                      label: Text(strings.opmlExport),
+                    ),
+                  ]),
+                  const SizedBox(height: 10),
                   Form(
                     key: _formKey,
                     child: Column(
@@ -123,6 +325,15 @@ class _AddSourceViewState extends State<AddSourceView> {
                           ),
                         ),
                         SizedBox(height: compact ? 16 : 18),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: _discovering || widget.controller.isBusy ? null : _discover,
+                            icon: const Icon(Icons.rss_feed),
+                            label: Text(_discovering ? strings.discoveringFeeds : strings.discoverFeeds),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
                         Align(
                           alignment: Alignment.centerLeft,
                           child: FilledButton.icon(
@@ -176,6 +387,8 @@ class _AddSourceViewState extends State<AddSourceView> {
                         height: 1.4,
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    _RefreshPresetPicker(controller: widget.controller),
                     const SizedBox(height: 12),
                     _AutoRefreshSubscriptionsPanel(
                       compact: compact,
@@ -397,6 +610,45 @@ class _AddSourceViewState extends State<AddSourceView> {
         }
         return;
     }
+  }
+}
+
+class _RefreshPresetPicker extends StatelessWidget {
+  const _RefreshPresetPicker({required this.controller});
+  final ReaderController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppStrings strings = context.strings;
+    final ReaderSettings settings = controller.settings;
+    final List<({String label, int? minutes})> presets = [
+      (label: strings.refreshManualPreset, minutes: null),
+      (label: strings.refreshFrequentPreset, minutes: 60),
+      (label: strings.refreshBalancedPreset, minutes: 180),
+      (label: strings.refreshDailyPreset, minutes: 1440),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(strings.refreshPresets, style: Theme.of(context).textTheme.titleSmall),
+        Text(strings.refreshPresetHint, style: Theme.of(context).textTheme.bodySmall),
+        Wrap(
+          spacing: 6, runSpacing: 4,
+          children: presets.map((preset) => ChoiceChip(
+            label: Text(preset.label),
+            selected: preset.minutes == null
+                ? settings.autoRefreshMode == AutoRefreshMode.allOff
+                : settings.autoRefreshMode == AutoRefreshMode.allOn &&
+                    settings.globalAutoRefreshIntervalMinutes == preset.minutes,
+            onSelected: controller.isBusy ? null : (selected) async {
+              if (selected) {
+                await controller.applyRefreshPreset(preset.minutes);
+              }
+            },
+          )).toList(),
+        ),
+      ],
+    );
   }
 }
 
