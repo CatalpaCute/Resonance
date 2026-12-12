@@ -10,6 +10,7 @@ import '../../theme/app_dimens.dart';
 import '../../theme/app_theme.dart';
 import 'desktop_smooth_scroll.dart';
 import 'motion.dart';
+import 'onboarding_welcome_panel.dart';
 
 class ArticleListPanel extends StatefulWidget {
   const ArticleListPanel({
@@ -318,7 +319,13 @@ class _ArticleListPanelState extends State<ArticleListPanel> {
             )
           else if (articles.isEmpty)
             Expanded(
-              child: _EmptyListState(compact: compact),
+              child: route == AppRouteId.allArticles &&
+                      controller.isFirstLaunchEmptyLibrary
+                  ? OnboardingWelcomePanel(
+                      controller: controller,
+                      compact: compact,
+                    )
+                  : _EmptyListState(compact: compact),
             )
           else
             Expanded(

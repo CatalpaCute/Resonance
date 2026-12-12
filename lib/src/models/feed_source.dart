@@ -1,5 +1,28 @@
 import 'auto_refresh.dart';
 
+/// Only valid for the resolved resource that supplied the committed body.
+typedef FeedValidators = ({Uri uri, String? etag, String? lastModified});
+
+extension FeedValidatorConditions on FeedValidators {
+  bool get hasConditions => etag != null || lastModified != null;
+}
+
+/// Local network state. lastFetchedAt on FeedSource records the last success,
+/// including a successful conditional check.
+class FeedSyncState {
+  const FeedSyncState({
+    this.validators,
+    this.lastCheckedAt,
+    this.consecutiveFailures = 0,
+    this.nextRetryAt,
+  });
+
+  final FeedValidators? validators;
+  final DateTime? lastCheckedAt;
+  final int consecutiveFailures;
+  final DateTime? nextRetryAt;
+}
+
 class FeedSource {
   const FeedSource({
     required this.id,
@@ -14,6 +37,8 @@ class FeedSource {
     required this.autoRefreshIntervalMinutes,
     this.lastAutoRefreshAttemptAt,
     this.lastFetchedAt,
+    this.refreshRevision = 0,
+    this.sync = const FeedSyncState(),
   });
 
   final String id;
@@ -29,6 +54,10 @@ class FeedSource {
   final DateTime? lastAutoRefreshAttemptAt;
   final DateTime? lastFetchedAt;
 
+  /// SQLite concurrency token. Never exported to cloud or legacy JSON.
+  final int refreshRevision;
+  final FeedSyncState sync;
+
   FeedSource copyWith({
     String? id,
     String? title,
@@ -42,6 +71,8 @@ class FeedSource {
     int? autoRefreshIntervalMinutes,
     DateTime? lastAutoRefreshAttemptAt,
     DateTime? lastFetchedAt,
+    int? refreshRevision,
+    FeedSyncState? sync,
     bool clearSiteUrl = false,
     bool clearIconUrl = false,
     bool clearFolderId = false,
@@ -49,6 +80,10 @@ class FeedSource {
   }) {
     return FeedSource(
       id: id ?? this.id,
+      refreshRevision: refreshRevision ?? this.refreshRevision,
+      sync:
+          sync ??
+          (url != null && url != this.url ? const FeedSyncState() : this.sync),
       title: title ?? this.title,
       url: url ?? this.url,
       siteUrl: clearSiteUrl ? null : (siteUrl ?? this.siteUrl),

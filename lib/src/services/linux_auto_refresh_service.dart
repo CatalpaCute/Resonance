@@ -162,7 +162,9 @@ class LinuxAutoRefreshService with WidgetsBindingObserver {
         ..write(':')
         ..write(source.lastFetchedAt?.millisecondsSinceEpoch ?? 0)
         ..write(':')
-        ..write(source.lastAutoRefreshAttemptAt?.millisecondsSinceEpoch ?? 0);
+        ..write(source.lastAutoRefreshAttemptAt?.millisecondsSinceEpoch ?? 0)
+        ..write(':')
+        ..write(source.sync.nextRetryAt?.millisecondsSinceEpoch ?? 0);
     }
     return buffer.toString();
   }

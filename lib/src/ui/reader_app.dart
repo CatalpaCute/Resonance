@@ -26,6 +26,7 @@ import 'widgets/desktop_smooth_scroll.dart';
 import 'widgets/motion.dart';
 import 'widgets/navigation_sidebar.dart';
 import 'widgets/network_image_box.dart';
+import 'widgets/onboarding_welcome_panel.dart';
 import 'widgets/source_panel.dart';
 
 final bool _useWindowsWindowChrome =
@@ -779,6 +780,15 @@ class _ReaderHomeState extends State<ReaderHome> {
                                                         onClose: controller
                                                             .clearStatus,
                                                       ),
+                                                    if (controller.canCancelManualRefresh)
+                                                      Align(
+                                                        alignment: Alignment.centerRight,
+                                                        child: TextButton.icon(
+                                                          onPressed: controller.cancelManualRefresh,
+                                                          icon: const Icon(Icons.stop_circle_outlined),
+                                                          label: Text(context.strings.cancelRefresh),
+                                                        ),
+                                                      ),
                                                     Expanded(
                                                       child: showPhoneBottomNavigation
                                                           ? _buildPhonePagedWorkspace(
@@ -1194,6 +1204,15 @@ class _ReaderHomeState extends State<ReaderHome> {
   }
 
   Widget _buildDesktopWorkspace() {
+    if (controller.isFirstLaunchEmptyLibrary &&
+        controller.currentRoute == AppRouteId.allArticles) {
+      return _WorkspacePane(
+        child: OnboardingWelcomePanel(
+          controller: controller,
+          compact: false,
+        ),
+      );
+    }
     final bool focusMode =
         _desktopReaderFocusMode && controller.selectedArticle != null;
     return Row(
@@ -1297,6 +1316,15 @@ class _ReaderHomeState extends State<ReaderHome> {
   }
 
   Widget _buildDesktopFocusedWorkspace() {
+    if (controller.isFirstLaunchEmptyLibrary &&
+        controller.currentRoute == AppRouteId.allArticles) {
+      return _WorkspacePane(
+        child: OnboardingWelcomePanel(
+          controller: controller,
+          compact: false,
+        ),
+      );
+    }
     return Row(
       children: <Widget>[
         SizedBox(
