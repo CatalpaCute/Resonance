@@ -25,17 +25,14 @@ import '../services/cloud_service_router.dart';
 import '../services/full_text_extractor.dart';
 import '../services/json_store.dart';
 import '../services/official_cloud_service.dart';
-import '../services/private_webdav_service.dart';
+
 import '../services/rss_service.dart';
 import '../services/opml_service.dart';
 import '../services/subscription_service.dart';
 
-class _SourceStats {
-  const _SourceStats({required this.articleCount, required this.unreadCount});
-
-  final int articleCount;
-  final int unreadCount;
-}
+import 'library/library_state.dart';
+import 'reader/reader_workspace.dart';
+import 'settings/settings_coordinator.dart';
 
 enum LibraryStartupState { loading, migrating, ready, recoveryRequired }
 
@@ -46,11 +43,11 @@ class ReaderController extends ChangeNotifier {
     required RssService rssService,
     FullTextExtractor? fullTextExtractor,
     Duration contentAutoSyncDebounceDuration = const Duration(seconds: 15),
-  })  : _store = store,
-        _cloudServiceResolver = cloudServiceResolver,
-        _rssService = rssService,
-        _fullTextExtractor = fullTextExtractor ?? FullTextExtractor(),
-        _contentAutoSyncDebounceDuration = contentAutoSyncDebounceDuration;
+  }) : _store = store,
+       _cloudServiceResolver = cloudServiceResolver,
+       _rssService = rssService,
+       _fullTextExtractor = fullTextExtractor ?? FullTextExtractor(),
+       _contentAutoSyncDebounceDuration = contentAutoSyncDebounceDuration;
 
   final JsonStore _store;
   final CloudServiceResolver _cloudServiceResolver;
@@ -65,33 +62,23 @@ class ReaderController extends ChangeNotifier {
 
   AutoRefreshEngine get autoRefreshEngine => _autoRefreshEngine;
 
-  List<FeedSource> _feeds = <FeedSource>[];
-  List<Article> _articles = <Article>[];
-  List<FeedSource> _readonlyFeeds = const <FeedSource>[];
-  List<Article> _readonlyArticles = const <Article>[];
-  Map<String, FeedSource> _feedsById = <String, FeedSource>{};
-  Map<String, Article> _articlesById = <String, Article>{};
-  Map<String, _SourceStats> _sourceStatsById = <String, _SourceStats>{};
-  int _totalUnreadCount = 0;
-  int _feedsVersion = 0;
-  int _articlesVersion = 0;
-  String? _visibleArticlesCacheKey;
-  List<Article> _visibleArticlesCache = const <Article>[];
-  ReaderSettings _settings = ReaderSettings.defaults;
-  AppRouteId _currentRoute = ReaderSettings.defaults.startupRoute;
-  BookmarkFilter _bookmarkFilter = BookmarkFilter.starred;
-  String? _activeSourceId;
-  String? _selectedArticleId;
-  bool _showOnlyUnread = false;
+  final _library = LibraryState();
+  late final _workspace = ReaderWorkspace(
+    _library,
+    notifyListeners,
+    ReaderSettings.defaults.startupRoute,
+  );
+  late final _preferences = SettingsCoordinator(
+    _store,
+    () => isReady,
+    notifyListeners,
+  );
   LibraryStartupState _startupState = LibraryStartupState.loading;
   Future<void>? _initialization;
   String? _startupError;
   LibraryStartupState get startupState => _startupState;
   String? get startupError => _startupError;
   bool _isBusy = false;
-  bool _compactReaderOpen = false;
-  AppRouteId _lastWorkspaceRoute = AppRouteId.allArticles;
-  double _articleListPaneWidth = 360;
   CurrentUserSession _currentUserSession = const CurrentUserSession.signedOut();
   UserProfile? _currentUser;
   String? _errorMessage;
@@ -99,8 +86,6 @@ class ReaderController extends ChangeNotifier {
   final Set<String> _refreshingFeedIds = <String>{};
   Map<String, ArticleReadingPosition> _readingPositions =
       <String, ArticleReadingPosition>{};
-  Map<String, ArchivedSourceMeta> _archivedSources =
-      <String, ArchivedSourceMeta>{};
   Set<String> _cachedFullTextIds = <String>{};
   final Map<String, CachedFullText> _loadedFullTexts =
       <String, CachedFullText>{};
@@ -113,18 +98,18 @@ class ReaderController extends ChangeNotifier {
   bool _syncingContentCloudAutoSync = false;
   bool _downloadingContentFromCloud = false;
 
-  List<FeedSource> get feeds => _readonlyFeeds;
-  List<Article> get articles => _readonlyArticles;
-  ReaderSettings get settings => _settings;
-  AppRouteId get currentRoute => _currentRoute;
-  BookmarkFilter get bookmarkFilter => _bookmarkFilter;
-  String? get activeSourceId => _activeSourceId;
-  String? get selectedArticleId => _selectedArticleId;
-  bool get showOnlyUnread => _showOnlyUnread;
+  List<FeedSource> get feeds => _library.feeds;
+  List<Article> get articles => _library.articles;
+  ReaderSettings get settings => _preferences.value;
+  AppRouteId get currentRoute => _workspace.currentRoute;
+  BookmarkFilter get bookmarkFilter => _workspace.bookmarkFilter;
+  String? get activeSourceId => _workspace.activeSourceId;
+  String? get selectedArticleId => _workspace.selectedArticleId;
+  bool get showOnlyUnread => _workspace.showOnlyUnread;
   bool get isReady => _startupState == LibraryStartupState.ready;
   bool get isBusy => _isBusy;
-  bool get compactReaderOpen => _compactReaderOpen;
-  double get articleListPaneWidth => _articleListPaneWidth;
+  bool get compactReaderOpen => _workspace.compactReaderOpen;
+  double get articleListPaneWidth => _workspace.articleListPaneWidth;
   bool get isSignedIn => _currentUserSession.isSignedIn;
   UserProfile? get currentUser => _currentUser;
   String get currentIdentityCodeDisplay =>
@@ -138,7 +123,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   CloudServiceBundle get _cloudServices =>
-      _cloudServiceResolver.resolve(_settings);
+      _cloudServiceResolver.resolve(settings);
   IdentitySyncService get _identitySyncService =>
       _cloudServices.identityService;
   ContentSyncService get _contentSyncService => _cloudServices.contentService;
@@ -164,22 +149,22 @@ class ReaderController extends ChangeNotifier {
     return Uri.tryParse(baseUrl)?.host;
   }
 
-  bool get privateCloudEnabled => _settings.privateCloudEnabled;
-  bool get advancedCloudModeEnabled => _settings.advancedCloudModeEnabled;
-  CloudIdentityMode get cloudIdentityMode => _settings.cloudIdentityMode;
-  CloudContentMode get cloudContentMode => _settings.cloudContentMode;
+  bool get privateCloudEnabled => settings.privateCloudEnabled;
+  bool get advancedCloudModeEnabled => settings.advancedCloudModeEnabled;
+  CloudIdentityMode get cloudIdentityMode => settings.cloudIdentityMode;
+  CloudContentMode get cloudContentMode => settings.cloudContentMode;
   PrivateCloudProtocol get privateCloudProtocol =>
-      _settings.privateCloudProtocol;
-  bool get cloudServiceEnabled => _settings.cloudServiceEnabled;
-  bool get cloudAutoSyncEnabled => _settings.cloudAutoSyncEnabled;
-  String get privateCloudBaseUrl => _settings.privateCloudBaseUrl;
-  String get privateCloudUsername => _settings.privateCloudUsername;
-  String get privateCloudPassword => _settings.privateCloudPassword;
-  String get privateCloudBasePath => _settings.privateCloudBasePath;
+      settings.privateCloudProtocol;
+  bool get cloudServiceEnabled => settings.cloudServiceEnabled;
+  bool get cloudAutoSyncEnabled => settings.cloudAutoSyncEnabled;
+  String get privateCloudBaseUrl => settings.privateCloudBaseUrl;
+  String get privateCloudUsername => settings.privateCloudUsername;
+  String get privateCloudPassword => settings.privateCloudPassword;
+  String get privateCloudBasePath => settings.privateCloudBasePath;
   bool get usesPrivateIdentityCloud =>
-      _settings.cloudIdentityMode == CloudIdentityMode.privateCloud;
+      settings.cloudIdentityMode == CloudIdentityMode.privateCloud;
   bool get usesPrivateContentCloud =>
-      _settings.cloudContentMode == CloudContentMode.privateCloud;
+      settings.cloudContentMode == CloudContentMode.privateCloud;
 
   CloudSyncStatus get currentCloudSyncStatus =>
       _currentUser?.lastCloudSyncStatus ?? CloudSyncStatus.idle;
@@ -188,29 +173,18 @@ class ReaderController extends ChangeNotifier {
 
   String? get errorMessage => _startupError ?? _errorMessage;
   String? get statusMessage => _statusMessage;
-  Locale? get appLocale => _settings.appLanguageMode.explicitLocale;
-  AppStrings get _strings =>
-      AppStrings.fromLanguageMode(_settings.appLanguageMode,
-          systemLocale: PlatformDispatcher.instance.locale);
+  Locale? get appLocale => settings.appLanguageMode.explicitLocale;
+  AppStrings get _strings => AppStrings.fromLanguageMode(
+    settings.appLanguageMode,
+    systemLocale: PlatformDispatcher.instance.locale,
+  );
 
-  FeedSource? get activeSource => _feedById(_activeSourceId);
-  Article? get selectedArticle => _articleById(_selectedArticleId);
-  bool get shouldShowReadLaterDoneAction {
-    final Article? article = selectedArticle;
-    final bool readingFromBookmarks = _currentRoute == AppRouteId.bookmarks ||
-        (_currentRoute == AppRouteId.readerDetail &&
-            _lastWorkspaceRoute == AppRouteId.bookmarks);
-    return readingFromBookmarks &&
-        _bookmarkFilter == BookmarkFilter.savedForLater &&
-        (article?.savedForLater ?? false);
-  }
-
-  bool get routeUsesReaderWorkspace {
-    return _currentRoute == AppRouteId.allArticles ||
-        _currentRoute == AppRouteId.bookmarks ||
-        _currentRoute == AppRouteId.readerDetail;
-  }
-
+  FeedSource? get activeSource => _library.feedForId(_workspace.activeSourceId);
+  Article? get selectedArticle =>
+      _library.articleForId(_workspace.selectedArticleId);
+  bool get shouldShowReadLaterDoneAction =>
+      _workspace.shouldShowReadLaterDoneAction;
+  bool get routeUsesReaderWorkspace => _workspace.routeUsesReaderWorkspace;
   Future<int> estimateCurrentUserContentSyncBytes() async {
     final String identityCode = currentIdentityCodeDisplay.trim();
     if (identityCode.isEmpty) {
@@ -219,80 +193,22 @@ class ReaderController extends ChangeNotifier {
     return _store.estimateCurrentUserContentSyncBytes(identityCode);
   }
 
-  int get totalUnreadCount => _totalUnreadCount;
+  int get totalUnreadCount => _library.totalUnreadCount;
 
   String get currentRouteTitle => _strings.routeTitle(
-        _currentRoute,
-        activeSourceTitle: activeSource?.title,
-        selectedArticleTitle: selectedArticle?.title,
-        bookmarkFilter: _bookmarkFilter,
-      );
+    _workspace.currentRoute,
+    activeSourceTitle: activeSource?.title,
+    selectedArticleTitle: selectedArticle?.title,
+    bookmarkFilter: _workspace.bookmarkFilter,
+  );
 
   String get startupSummary =>
-      _strings.startupSummary(_settings.startupHomeMode);
+      _strings.startupSummary(settings.startupHomeMode);
 
-  List<Article> get visibleArticles {
-    final String cacheKey = _visibleArticlesCacheSignature();
-    if (_visibleArticlesCacheKey == cacheKey) {
-      return _visibleArticlesCache;
-    }
-
-    final List<Article> sorted = articlesForRoute(_currentRoute);
-    _visibleArticlesCacheKey = cacheKey;
-    _visibleArticlesCache = List<Article>.unmodifiable(sorted);
-    return _visibleArticlesCache;
-  }
-
-  List<Article> articlesForRoute(AppRouteId route) {
-    Iterable<Article> items = _articles;
-
-    switch (route) {
-      case AppRouteId.allArticles:
-      case AppRouteId.sources:
-      case AppRouteId.sourceDetail:
-        items = items.where((Article article) {
-          final FeedSource? feed = _feedsById[article.sourceId];
-          if (feed != null && !feed.enabled) {
-            return false;
-          }
-          if (_activeSourceId == null) {
-            return true;
-          }
-          return article.sourceId == _activeSourceId;
-        });
-        break;
-      case AppRouteId.bookmarks:
-        items = items.where((Article article) {
-          if (_bookmarkFilter == BookmarkFilter.starred) {
-            return article.starred;
-          }
-          return article.savedForLater;
-        });
-        if (_activeSourceId != null) {
-          items = items
-              .where((Article article) => article.sourceId == _activeSourceId);
-        }
-        break;
-      case AppRouteId.readerDetail:
-        items = _selectedArticleId == null
-            ? const <Article>[]
-            : items
-                .where((Article article) => article.id == _selectedArticleId);
-        break;
-      case AppRouteId.discoverAddSource:
-      case AppRouteId.settings:
-        items = const <Article>[];
-        break;
-    }
-
-    if (_showOnlyUnread) {
-      items = items.where((Article article) => !article.isRead);
-    }
-
-    return items.toList()
-      ..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt));
-  }
-
+  List<Article> get visibleArticles =>
+      _library.visibleArticles(_workspace.filterFor(currentRoute));
+  List<Article> articlesForRoute(AppRouteId route) =>
+      _library.articlesForRoute(_workspace.filterFor(route));
   Future<void> initialize() {
     final pending = _initialization;
     if (pending != null) return pending;
@@ -309,18 +225,18 @@ class ReaderController extends ChangeNotifier {
     _startupError = null;
     notifyListeners();
     try {
-      final persisted = await _store.load(onMigration: () {
-        _startupState = LibraryStartupState.migrating;
-        notifyListeners();
-      });
-      _setFeeds(persisted.feeds);
-      _setArticles(persisted.articles);
-      _settings = persisted.settings;
+      final persisted = await _store.load(
+        onMigration: () {
+          _startupState = LibraryStartupState.migrating;
+          notifyListeners();
+        },
+      );
+      _library.setFeeds(persisted.feeds);
+      _library.setArticles(persisted.articles);
+      _preferences.value = persisted.settings;
       await _loadReadingState();
       await _loadUserState();
-      _currentRoute = _settings.startupRoute;
-      _lastWorkspaceRoute = _currentRoute;
-      _activeSourceId = null;
+      _workspace.start(settings.startupRoute);
       await _store.finishStartup();
       _startupState = LibraryStartupState.ready;
     } catch (error) {
@@ -358,46 +274,15 @@ class ReaderController extends ChangeNotifier {
     await initialize();
   }
 
-  void setCurrentRoute(AppRouteId route) {
-    if (route == AppRouteId.sources || route == AppRouteId.sourceDetail) {
-      route = AppRouteId.allArticles;
-    }
-    _currentRoute = route;
-    _compactReaderOpen = false;
-    if (route == AppRouteId.allArticles || route == AppRouteId.bookmarks) {
-      _activeSourceId = null;
-      _lastWorkspaceRoute = route;
-    }
-    if (route == AppRouteId.bookmarks) {
-      _selectedArticleId = null;
-    }
-    notifyListeners();
-  }
+  void setCurrentRoute(AppRouteId route) => _workspace.setCurrentRoute(route);
 
-  void selectSource(FeedSource? source, {bool enterSourceDetail = false}) {
-    _activeSourceId = source?.id;
-    if (enterSourceDetail) {
-      _currentRoute = AppRouteId.allArticles;
-    }
-    _compactReaderOpen = false;
-    _selectedArticleId = null;
-    notifyListeners();
-  }
+  void selectSource(FeedSource? source, {bool enterSourceDetail = false}) =>
+      _workspace.selectSource(source, enterSourceDetail: enterSourceDetail);
 
-  void clearSourceFilter() {
-    _activeSourceId = null;
-    notifyListeners();
-  }
+  void clearSourceFilter() => _workspace.clearSourceFilter();
 
-  void selectBookmarkFilter(BookmarkFilter filter) {
-    _bookmarkFilter = filter;
-    if (_activeSourceId != null &&
-        !_bookmarkFilterHasSource(filter, _activeSourceId!)) {
-      _activeSourceId = null;
-    }
-    _selectedArticleId = null;
-    notifyListeners();
-  }
+  void selectBookmarkFilter(BookmarkFilter filter) =>
+      _workspace.selectBookmarkFilter(filter);
 
   /// 设计意图：
   /// Android 后台 Worker 可能在独立 isolate 中已经把订阅和文章写回本地。
@@ -406,58 +291,27 @@ class ReaderController extends ChangeNotifier {
     if (!isReady) return;
     _flushRefreshes();
     final PersistedReaderState persisted = await _store.load();
-    _setFeeds(persisted.feeds);
-    _setArticles(persisted.articles);
-    _settings = persisted.settings;
+    _library.setFeeds(persisted.feeds);
+    _library.setArticles(persisted.articles);
+    _preferences.value = persisted.settings;
     await _loadReadingState();
     await _loadUserState();
 
-    if (_activeSourceId != null && _feedById(_activeSourceId) == null) {
-      _activeSourceId = null;
-    }
-    if (_selectedArticleId != null &&
-        _articleById(_selectedArticleId) == null) {
-      _selectedArticleId = null;
-    }
-
-    if (_currentRoute == AppRouteId.readerDetail &&
-        _selectedArticleId == null &&
-        (_lastWorkspaceRoute == AppRouteId.allArticles ||
-            _lastWorkspaceRoute == AppRouteId.bookmarks)) {
-      _currentRoute = _lastWorkspaceRoute;
-      _compactReaderOpen = false;
-    }
+    _workspace.reconcile();
 
     if (notify) {
       notifyListeners();
     }
   }
 
-  bool _bookmarkFilterHasSource(BookmarkFilter filter, String sourceId) {
-    return _articles.any((Article article) {
-      if (article.sourceId != sourceId) {
-        return false;
-      }
-      switch (filter) {
-        case BookmarkFilter.starred:
-          return article.starred;
-        case BookmarkFilter.savedForLater:
-          return article.savedForLater;
-      }
-    });
-  }
-
-  Future<void> selectArticle(Article article,
-      {required bool openInReaderRoute}) async {
+  Future<void> selectArticle(
+    Article article, {
+    required bool openInReaderRoute,
+  }) async {
     if (!isReady) return;
-    _selectedArticleId = article.id;
-    if (openInReaderRoute) {
-      _lastWorkspaceRoute = _currentRoute;
-      _currentRoute = AppRouteId.readerDetail;
-    }
-    _compactReaderOpen = openInReaderRoute;
+    _workspace.openArticle(article.id, openInReaderRoute: openInReaderRoute);
     if (!article.isRead &&
-        _settings.markAsReadBehavior == MarkAsReadBehavior.onOpen) {
+        settings.markAsReadBehavior == MarkAsReadBehavior.onOpen) {
       await _updateArticle(article.id, readState: ArticleReadState.read);
     } else {
       notifyListeners();
@@ -465,7 +319,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> markArticleAsRead(Article article) async {
-    final Article? current = _articleById(article.id);
+    final Article? current = _library.articleForId(article.id);
     if (current == null || current.isRead) {
       return;
     }
@@ -529,7 +383,7 @@ class ReaderController extends ChangeNotifier {
   }) async {
     final String articleId = article.id;
     if (!isReady ||
-        _articleById(articleId)?.url != article.url ||
+        _library.articleForId(articleId)?.url != article.url ||
         _extractingFullTextIds.contains(articleId)) {
       return;
     }
@@ -547,7 +401,7 @@ class ReaderController extends ChangeNotifier {
         final CachedFullText? stored = await _store.loadFullTextCache(
           articleId,
         );
-        if (_articleById(articleId)?.url != article.url) return;
+        if (_library.articleForId(articleId)?.url != article.url) return;
         if (stored != null && stored.url == article.url.trim()) {
           _loadedFullTexts[articleId] = stored;
           _activeFullTextIds.add(articleId);
@@ -579,7 +433,7 @@ class ReaderController extends ChangeNotifier {
         title: extracted.title,
       );
       if (!await _store.saveFullTextCache(entry) ||
-          _articleById(articleId)?.url != article.url) {
+          _library.articleForId(articleId)?.url != article.url) {
         return;
       }
       _cachedFullTextIds.add(articleId);
@@ -587,7 +441,7 @@ class ReaderController extends ChangeNotifier {
       _activeFullTextIds.add(articleId);
       _statusMessage = _strings.fullTextLoadedStatus;
     } on Object {
-      if (_articleById(articleId)?.url == article.url) {
+      if (_library.articleForId(articleId)?.url == article.url) {
         _fullTextErrors[articleId] = _strings.fullTextExtractionFailed;
       }
     } finally {
@@ -601,7 +455,7 @@ class ReaderController extends ChangeNotifier {
     required double scrollOffset,
     required double progressRatio,
   }) async {
-    if (!isReady || _articleById(articleId) == null) {
+    if (!isReady || _library.articleForId(articleId) == null) {
       return;
     }
     final double normalizedOffset = scrollOffset.isFinite && scrollOffset > 0
@@ -643,17 +497,9 @@ class ReaderController extends ChangeNotifier {
     await _store.updateReadingPosition(candidate);
   }
 
-  void closeReaderRoute() {
-    _compactReaderOpen = false;
-    if (_currentRoute == AppRouteId.readerDetail) {
-      _currentRoute = _lastWorkspaceRoute;
-    }
-    notifyListeners();
-  }
+  void closeReaderRoute() => _workspace.closeReaderRoute();
 
-  void closeCompactReader() {
-    closeReaderRoute();
-  }
+  void closeCompactReader() => _workspace.closeCompactReader();
 
   Future<void> toggleReadState(Article article) async {
     await _updateArticle(
@@ -676,163 +522,78 @@ class ReaderController extends ChangeNotifier {
     }
   }
 
-  Future<void> setShowOnlyUnread(bool value) async {
-    _showOnlyUnread = value;
-    notifyListeners();
-  }
+  Future<void> setShowOnlyUnread(bool value) =>
+      _workspace.setShowOnlyUnread(value);
 
-  Future<void> setDesktopSidebarCollapsed(bool value) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(desktopSidebarCollapsed: value));
-  }
+  Future<void> setDesktopSidebarCollapsed(bool value) =>
+      _preferences.setDesktopSidebarCollapsed(value);
 
-  Future<void> setMobileSidebarMode(MobileSidebarMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(mobileSidebarMode: mode));
-  }
+  Future<void> setMobileSidebarMode(MobileSidebarMode mode) =>
+      _preferences.setMobileSidebarMode(mode);
 
   Future<void> setMobileWorkspaceMode(MobileWorkspaceMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(mobileWorkspaceMode: mode));
-
-    // When compact mode switches to the desktop-like multi-pane workspace,
-    // the reader should fold back into the main workspace instead of
-    // lingering on the dedicated mobile detail route.
-    if (mode == MobileWorkspaceMode.multiPane &&
-        _currentRoute == AppRouteId.readerDetail &&
-        (_lastWorkspaceRoute == AppRouteId.allArticles ||
-            _lastWorkspaceRoute == AppRouteId.bookmarks)) {
-      _currentRoute = _lastWorkspaceRoute;
-      _compactReaderOpen = false;
-      notifyListeners();
-    }
+    await _preferences.setMobileWorkspaceMode(mode);
+    if (mode == MobileWorkspaceMode.multiPane) _workspace.returnToWorkspace();
   }
 
   Future<void> setDesktopWorkspaceMode(DesktopWorkspaceMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(desktopWorkspaceMode: mode));
-
-    // If desktop switches back to the embedded three-pane reader while a
-    // standalone reader page is open, fold back into the workspace so the
-    // selected article appears in the restored right pane.
-    if (mode == DesktopWorkspaceMode.threePane &&
-        _currentRoute == AppRouteId.readerDetail &&
-        (_lastWorkspaceRoute == AppRouteId.allArticles ||
-            _lastWorkspaceRoute == AppRouteId.bookmarks)) {
-      _currentRoute = _lastWorkspaceRoute;
-      _compactReaderOpen = false;
-      notifyListeners();
-    }
+    await _preferences.setDesktopWorkspaceMode(mode);
+    if (mode == DesktopWorkspaceMode.threePane) _workspace.returnToWorkspace();
   }
 
-  Future<void> setDesktopContentSurfaceMode(
-    DesktopContentSurfaceMode mode,
-  ) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(desktopContentSurfaceMode: mode));
-  }
+  Future<void> setDesktopContentSurfaceMode(DesktopContentSurfaceMode mode) =>
+      _preferences.setDesktopContentSurfaceMode(mode);
 
-  Future<void> setAutoRefreshEnabled(bool value) async {
-    await _updateSettings(
-      (settings) => settings.copyWith(
-        autoRefreshMode: value
-            ? (settings.autoRefreshMode == AutoRefreshMode.allOn
-                ? AutoRefreshMode.allOn
-                : AutoRefreshMode.partial)
-            : AutoRefreshMode.allOff,
-      ),
-    );
-  }
+  Future<void> setAutoRefreshEnabled(bool value) =>
+      _preferences.setAutoRefreshEnabled(value);
 
-  /// Set mode and interval in one settings save, preserving explicit opt-in.
-  Future<void> applyRefreshPreset(int? minutes) async {
-    await _updateSettings((settings) => settings.copyWith(
-      autoRefreshMode: minutes == null ? AutoRefreshMode.allOff : AutoRefreshMode.allOn,
-      globalAutoRefreshIntervalMinutes: minutes ?? settings.globalAutoRefreshIntervalMinutes,
-    ));
-  }
+  Future<void> applyRefreshPreset(int? minutes) =>
+      _preferences.applyRefreshPreset(minutes);
 
-  Future<void> setAutoRefreshMode(AutoRefreshMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(autoRefreshMode: mode));
-  }
+  Future<void> setAutoRefreshMode(AutoRefreshMode mode) =>
+      _preferences.setAutoRefreshMode(mode);
 
-  Future<void> setGlobalAutoRefreshIntervalMinutes(int minutes) async {
-    await _updateSettings(
-      (settings) => settings.copyWith(
-        globalAutoRefreshIntervalMinutes: normalizeAutoRefreshInterval(minutes),
-      ),
-    );
-  }
+  Future<void> setGlobalAutoRefreshIntervalMinutes(int minutes) =>
+      _preferences.setGlobalAutoRefreshIntervalMinutes(minutes);
 
   Future<void> setSubscriptionNotificationMode(
     SubscriptionNotificationMode mode,
-  ) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(subscriptionNotificationMode: mode));
-  }
+  ) => _preferences.setSubscriptionNotificationMode(mode);
 
-  Future<void> dismissSourceFilterHint() async {
-    if (_settings.sourceFilterHintDismissed) {
-      return;
-    }
-    await _updateSettings(
-        (settings) => settings.copyWith(sourceFilterHintDismissed: true));
-  }
+  Future<void> dismissSourceFilterHint() =>
+      _preferences.dismissSourceFilterHint();
 
-  Future<void> setStartupHomeMode(StartupHomeMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(startupHomeMode: mode));
-  }
+  Future<void> setStartupHomeMode(StartupHomeMode mode) =>
+      _preferences.setStartupHomeMode(mode);
 
-  Future<void> setThemeId(String themeId) async {
-    await _updateSettings((settings) => settings.copyWith(themeId: themeId));
-  }
+  Future<void> setThemeId(String themeId) => _preferences.setThemeId(themeId);
 
-  Future<void> setAppearanceMode(AppearanceMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(appearanceMode: mode));
-  }
+  Future<void> setAppearanceMode(AppearanceMode mode) =>
+      _preferences.setAppearanceMode(mode);
 
-  Future<void> setArticleListDensity(ArticleListDensity density) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(articleListDensity: density));
-  }
+  Future<void> setArticleListDensity(ArticleListDensity density) =>
+      _preferences.setArticleListDensity(density);
 
-  Future<void> setArticleContentMode(ArticleContentMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(articleContentMode: mode));
-  }
+  Future<void> setArticleContentMode(ArticleContentMode mode) =>
+      _preferences.setArticleContentMode(mode);
 
-  Future<void> setMarkAsReadBehavior(MarkAsReadBehavior behavior) async {
-    await _updateSettings(
-      (settings) => settings.copyWith(markAsReadBehavior: behavior),
-    );
-  }
+  Future<void> setMarkAsReadBehavior(MarkAsReadBehavior behavior) =>
+      _preferences.setMarkAsReadBehavior(behavior);
 
-  Future<void> setReaderFontSize(ReaderFontSize size) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(readerFontSize: size));
-  }
+  Future<void> setReaderFontSize(ReaderFontSize size) =>
+      _preferences.setReaderFontSize(size);
 
-  Future<void> setReaderLineHeight(ReaderLineHeight lineHeight) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(readerLineHeight: lineHeight));
-  }
+  Future<void> setReaderLineHeight(ReaderLineHeight lineHeight) =>
+      _preferences.setReaderLineHeight(lineHeight);
 
-  Future<void> setReaderContentWidth(ReaderContentWidth width) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(readerContentWidth: width));
-  }
+  Future<void> setReaderContentWidth(ReaderContentWidth width) =>
+      _preferences.setReaderContentWidth(width);
 
-  Future<void> setBlurEffectsEnabled(bool value) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(blurEffectsEnabled: value));
-  }
+  Future<void> setBlurEffectsEnabled(bool value) =>
+      _preferences.setBlurEffectsEnabled(value);
 
   Future<void> setCloudServiceEnabled(bool value) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(cloudServiceEnabled: value));
+    await _preferences.setCloudServiceEnabled(value);
     if (!value) {
       _cancelContentAutoSync();
       return;
@@ -841,8 +602,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> setCloudAutoSyncEnabled(bool value) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(cloudAutoSyncEnabled: value));
+    await _preferences.setCloudAutoSyncEnabled(value);
     if (!value) {
       _cancelContentAutoSync();
       return;
@@ -851,26 +611,12 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> setCloudContentModeSelection(CloudContentMode mode) async {
-    await _updateSettings(
-      (settings) => settings.copyWith(
-        cloudContentMode: mode,
-        privateCloudEnabled: mode == CloudContentMode.privateCloud,
-        advancedCloudModeEnabled: mode == CloudContentMode.privateCloud
-            ? settings.advancedCloudModeEnabled
-            : false,
-        cloudIdentityMode: mode == CloudContentMode.privateCloud &&
-                settings.advancedCloudModeEnabled
-            ? CloudIdentityMode.privateCloud
-            : CloudIdentityMode.official,
-      ),
-    );
+    await _preferences.setCloudContentModeSelection(mode);
     _triggerContentAutoSyncIfPossible();
   }
 
-  Future<void> setPrivateCloudProtocol(PrivateCloudProtocol protocol) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(privateCloudProtocol: protocol));
-  }
+  Future<void> setPrivateCloudProtocol(PrivateCloudProtocol protocol) =>
+      _preferences.setPrivateCloudProtocol(protocol);
 
   Future<void> setPrivateCloudServerConfig({
     required String baseUrl,
@@ -878,34 +624,23 @@ class ReaderController extends ChangeNotifier {
     required String password,
     required String basePath,
   }) async {
-    await _updateSettings(
-      (settings) => settings.copyWith(
-        privateCloudBaseUrl: normalizePrivateCloudBaseUrl(baseUrl),
-        privateCloudUsername: username.trim(),
-        privateCloudPassword: password,
-        privateCloudBasePath: normalizePrivateCloudBasePath(basePath),
-      ),
+    await _preferences.setPrivateCloudServerConfig(
+      baseUrl: baseUrl,
+      username: username,
+      password: password,
+      basePath: basePath,
     );
     _triggerPendingAccountSyncIfPossible();
     _triggerContentAutoSyncIfPossible();
   }
 
   Future<void> setAdvancedCloudModeEnabled(bool value) async {
-    await _updateSettings(
-      (settings) => settings.copyWith(
-        advancedCloudModeEnabled: value,
-        cloudIdentityMode: value && settings.privateCloudEnabled
-            ? CloudIdentityMode.privateCloud
-            : CloudIdentityMode.official,
-      ),
-    );
+    await _preferences.setAdvancedCloudModeEnabled(value);
     _triggerPendingAccountSyncIfPossible();
   }
 
-  Future<void> setAppLanguageMode(AppLanguageMode mode) async {
-    await _updateSettings(
-        (settings) => settings.copyWith(appLanguageMode: mode));
-  }
+  Future<void> setAppLanguageMode(AppLanguageMode mode) =>
+      _preferences.setAppLanguageMode(mode);
 
   Future<void> generateIdentityAndSignIn() async {
     if (!_canCreateIdentityCode()) {
@@ -981,8 +716,9 @@ class ReaderController extends ChangeNotifier {
     }
 
     await _runUserBusyTask(() async {
-      final CloudUserLookupResult result =
-          await _identitySyncService.getUser(identityCode);
+      final CloudUserLookupResult result = await _identitySyncService.getUser(
+        identityCode,
+      );
       if (!result.exists) {
         _errorMessage = _identityCodeNotFoundMessage;
         return;
@@ -1095,14 +831,7 @@ class ReaderController extends ChangeNotifier {
         acceptedTypeGroups: <XTypeGroup>[
           const XTypeGroup(
             label: 'images',
-            extensions: <String>[
-              'jpg',
-              'jpeg',
-              'png',
-              'webp',
-              'bmp',
-              'gif',
-            ],
+            extensions: <String>['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'],
           ),
         ],
       );
@@ -1110,8 +839,9 @@ class ReaderController extends ChangeNotifier {
         return;
       }
 
-      final Uint8List avatarBytes =
-          _buildCenteredSquareAvatar(await pickedFile.readAsBytes());
+      final Uint8List avatarBytes = _buildCenteredSquareAvatar(
+        await pickedFile.readAsBytes(),
+      );
       final String avatarPath = await _store.saveUserAvatar(
         profile.identityCode,
         avatarBytes,
@@ -1154,15 +884,17 @@ class ReaderController extends ChangeNotifier {
         includeAvatar: true,
         syncIdentityIfNeeded: usesPrivateIdentityCloud,
       );
-      _currentUser = await _persistUserProfile(profile.copyWith(
-        lastCloudSyncAt: DateTime.now(),
-        lastCloudSyncStatus: CloudSyncStatus.synced,
-        lastCloudSyncMessage: _cloudUploadCompletedMessage,
-        pendingCloudCreate: false,
-        pendingCloudProfileSync: false,
-        pendingCloudAvatarSync: false,
-        updatedAt: DateTime.now(),
-      ));
+      _currentUser = await _persistUserProfile(
+        profile.copyWith(
+          lastCloudSyncAt: DateTime.now(),
+          lastCloudSyncStatus: CloudSyncStatus.synced,
+          lastCloudSyncMessage: _cloudUploadCompletedMessage,
+          pendingCloudCreate: false,
+          pendingCloudProfileSync: false,
+          pendingCloudAvatarSync: false,
+          updatedAt: DateTime.now(),
+        ),
+      );
       _contentCloudSyncPending = false;
       _statusMessage = _cloudUploadCompletedMessage;
     }, onCloudErrorFallback: _cloudUploadFailedMessage);
@@ -1188,23 +920,27 @@ class ReaderController extends ChangeNotifier {
       _downloadingContentFromCloud = true;
       CloudUserLookupResult? identityResult;
       if (usesPrivateIdentityCloud) {
-        identityResult =
-            await _identitySyncService.getUser(profile.identityCode);
+        identityResult = await _identitySyncService.getUser(
+          profile.identityCode,
+        );
         if (!identityResult.exists) {
           throw const CloudServiceException(CloudServiceErrorKind.notFound);
         }
       }
-      final Map<String, dynamic> feedsPayload =
-          await _contentSyncService.downloadFeeds(profile.identityCode);
-      final Map<String, dynamic> articlesPayload =
-          await _contentSyncService.downloadArticles(profile.identityCode);
-      final Uint8List? avatarBytes =
-          await _contentSyncService.downloadAvatar(profile.identityCode);
+      final Map<String, dynamic> feedsPayload = await _contentSyncService
+          .downloadFeeds(profile.identityCode);
+      final Map<String, dynamic> articlesPayload = await _contentSyncService
+          .downloadArticles(profile.identityCode);
+      final Uint8List? avatarBytes = await _contentSyncService.downloadAvatar(
+        profile.identityCode,
+      );
 
-      final List<FeedSource> downloadedFeeds =
-          _decodeCloudFeedsPayload(feedsPayload);
-      final List<Article> downloadedArticles =
-          _decodeCloudArticlesPayload(articlesPayload);
+      final List<FeedSource> downloadedFeeds = _decodeCloudFeedsPayload(
+        feedsPayload,
+      );
+      final List<Article> downloadedArticles = _decodeCloudArticlesPayload(
+        articlesPayload,
+      );
       final UserProfile refreshedProfile =
           await _buildProfileWithDownloadedAvatar(profile, avatarBytes);
 
@@ -1238,21 +974,19 @@ class ReaderController extends ChangeNotifier {
     return downloadCurrentUserFromCloud();
   }
 
-  void setArticleListPaneWidth(double width) {
-    _articleListPaneWidth = width.clamp(280, 520);
-    notifyListeners();
-  }
+  void setArticleListPaneWidth(double width) =>
+      _workspace.setArticleListPaneWidth(width);
 
   Future<List<FeedDiscoveryCandidate>> discoverFeeds(String url) =>
       _rssService.discoverFeeds(url);
 
   bool get isFirstLaunchEmptyLibrary =>
-      isReady && _feeds.isEmpty && _articles.isEmpty;
+      isReady && feeds.isEmpty && articles.isEmpty;
 
   bool isFeedUrlSubscribed(String url) {
     try {
       final key = SubscriptionService.normalizeInput(url);
-      return _feeds.any((feed) => OpmlService.existingUrlKey(feed.url) == key);
+      return feeds.any((feed) => OpmlService.existingUrlKey(feed.url) == key);
     } on FormatException {
       return false;
     }
@@ -1329,10 +1063,12 @@ class ReaderController extends ChangeNotifier {
       }
       final source = result.added.single;
       await reloadPersistedState(notify: false);
-      _activeSourceId = openReader ? null : source.id;
-      _currentRoute = openReader
-          ? AppRouteId.allArticles
-          : AppRouteId.discoverAddSource;
+      _workspace.afterSubscriptionAdded(
+        sourceId: openReader ? null : source.id,
+        route: openReader
+            ? AppRouteId.allArticles
+            : AppRouteId.discoverAddSource,
+      );
       _markContentChangedForAutoSync();
       _statusMessage = _strings.addedFeed(source.title);
       added = true;
@@ -1365,8 +1101,10 @@ class ReaderController extends ChangeNotifier {
         return;
       }
       await reloadPersistedState(notify: false);
-      _activeSourceId = null;
-      if (navigateToReading) _currentRoute = AppRouteId.allArticles;
+      _workspace.afterSubscriptionAdded(
+        sourceId: null,
+        route: navigateToReading ? AppRouteId.allArticles : null,
+      );
       _markContentChangedForAutoSync();
       _statusMessage = result.failures.isEmpty
           ? _strings.addedRecommendedFeeds(added)
@@ -1389,7 +1127,7 @@ class ReaderController extends ChangeNotifier {
     if (!isReady || _isBusy) return;
     await _runBusy(_strings.updatingSubscription, () async {
       final normalized = SubscriptionService.normalizeInput(url);
-      if (_feeds.any(
+      if (feeds.any(
         (other) =>
             other.id != original.id &&
             OpmlService.existingUrlKey(other.url) == normalized,
@@ -1412,44 +1150,30 @@ class ReaderController extends ChangeNotifier {
       await reloadPersistedState(notify: false);
       _markContentChangedForAutoSync();
       _statusMessage = _strings.updatedFeed(
-        _feedById(original.id)?.title ?? edited.title,
+        _library.feedForId(original.id)?.title ?? edited.title,
       );
     });
   }
 
   ({int totalCount, int bookmarkedCount}) articleRemovalStatsForSource(
     String sourceId,
-  ) {
-    int totalCount = 0;
-    int bookmarkedCount = 0;
-    for (final Article article in _articles) {
-      if (article.sourceId != sourceId) {
-        continue;
-      }
-      totalCount += 1;
-      if (article.starred || article.savedForLater) {
-        bookmarkedCount += 1;
-      }
-    }
-    return (totalCount: totalCount, bookmarkedCount: bookmarkedCount);
-  }
-
+  ) => _library.articleRemovalStatsForSource(sourceId);
   Future<void> removeFeed(
     String sourceId, {
     FeedRemovalPolicy policy = FeedRemovalPolicy.keepBookmarked,
   }) async {
-    final FeedSource? source = _feedById(sourceId);
+    final FeedSource? source = _library.feedForId(sourceId);
     if (source == null) {
       return;
     }
     if (!isReady) return;
-    final wasActive = _activeSourceId == sourceId;
+    final wasActive = _workspace.activeSourceId == sourceId;
     final retainedFromSource = await _store.deleteFeed(
       sourceId,
       policy: policy,
     );
     await reloadPersistedState(notify: false);
-    if (wasActive && _feeds.isNotEmpty) _activeSourceId = _feeds.first.id;
+    if (wasActive) _workspace.selectFirstSource();
     _markContentChangedForAutoSync();
     _statusMessage = switch (policy) {
       FeedRemovalPolicy.keepBookmarked =>
@@ -1476,9 +1200,9 @@ class ReaderController extends ChangeNotifier {
   Future<void> moveFeed(int oldIndex, int newIndex) async {
     if (!isReady ||
         oldIndex < 0 ||
-        oldIndex >= _feeds.length ||
+        oldIndex >= feeds.length ||
         newIndex < 0 ||
-        newIndex > _feeds.length) {
+        newIndex > feeds.length) {
       return;
     }
 
@@ -1489,7 +1213,7 @@ class ReaderController extends ChangeNotifier {
       return;
     }
 
-    final remaining = List<FeedSource>.of(_feeds);
+    final remaining = List<FeedSource>.of(feeds);
     final source = remaining.removeAt(oldIndex);
     await _store.moveFeed(
       source.id,
@@ -1511,7 +1235,7 @@ class ReaderController extends ChangeNotifier {
 
   Future<void> refreshAllFeeds() async {
     if (_isBusy || !isReady) return;
-    final candidates = _feeds.where((source) => source.enabled).toList();
+    final candidates = feeds.where((source) => source.enabled).toList();
     if (candidates.isEmpty) {
       _errorMessage = _strings.noRefreshableFeeds;
       notifyListeners();
@@ -1521,7 +1245,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> refreshSource(String sourceId) async {
-    final source = _feedById(sourceId);
+    final source = _library.feedForId(sourceId);
     if (_isBusy || !isReady || source == null) return;
     await _refreshManual([source], all: false);
   }
@@ -1593,7 +1317,8 @@ class ReaderController extends ChangeNotifier {
       _pendingFeeds[feed.id] = feed;
     }
     for (final article in commit.changedArticles) {
-      final previous = _pendingArticles[article.id] ?? _articlesById[article.id];
+      final previous =
+          _pendingArticles[article.id] ?? _library.articleForId(article.id);
       if (previous != null && previous.url != article.url) {
         _loadedFullTexts.remove(article.id);
         _activeFullTextIds.remove(article.id);
@@ -1610,52 +1335,45 @@ class ReaderController extends ChangeNotifier {
     _refreshTimer = null;
     if (_pendingFeeds.isEmpty) return;
     final metadataChanged = _pendingFeeds.values.any((feed) {
-      final previous = _feedsById[feed.id];
+      final previous = _library.feedForId(feed.id);
       return previous?.title != feed.title ||
           previous?.siteUrl != feed.siteUrl ||
           previous?.iconUrl != feed.iconUrl;
     });
-    _feeds = [for (final feed in _feeds) _pendingFeeds[feed.id] ?? feed];
-    _pendingFeeds.clear();
-    if (_pendingArticles.isNotEmpty) {
-      final byId = {..._articlesById, ..._pendingArticles};
-      _pendingArticles.clear();
-      _setArticles(
-        byId.values.toList()
-          ..sort((a, b) => b.publishedAt.compareTo(a.publishedAt)),
-      );
+
+    _library.applyRefresh(_pendingFeeds, _pendingArticles);
+    if (_pendingArticles.isNotEmpty || metadataChanged) {
       _markContentChangedForAutoSync();
-    } else {
-      // Checking an unchanged feed leaves article indexes and counts valid.
-      _rebuildFeedIndex();
-      if (metadataChanged) _markContentChangedForAutoSync();
     }
+    _pendingFeeds.clear();
+    _pendingArticles.clear();
     notifyListeners();
   }
 
   Future<void> _reloadSchedule() async {
     final state = await _store.loadRefreshSchedule();
-    _setFeeds(state.feeds);
+    _library.setFeeds(state.feeds);
   }
 
   DateTime? nextAutoRefreshAt({DateTime? now}) {
     return _autoRefreshEngine.nextRefreshAt(
-      settings: _settings,
-      feeds: _feeds,
+      settings: settings,
+      feeds: feeds,
       now: now,
     );
   }
 
   List<FeedSource> dueAutoRefreshFeeds({DateTime? now}) {
     return _autoRefreshEngine.dueFeeds(
-      settings: _settings,
-      feeds: _feeds,
+      settings: settings,
+      feeds: feeds,
       now: now,
     );
   }
 
-  Future<AutoRefreshRunResult> refreshDueAutoRefreshFeeds(
-      {DateTime? now}) async {
+  Future<AutoRefreshRunResult> refreshDueAutoRefreshFeeds({
+    DateTime? now,
+  }) async {
     if (!isReady || _isBusy) {
       return const AutoRefreshRunResult(
         attemptedCount: 0,
@@ -1675,13 +1393,14 @@ class ReaderController extends ChangeNotifier {
       final state = await _store.loadRefreshSchedule();
       if (state.feeds.any(
             (feed) =>
-                _feedsById[feed.id]?.refreshRevision != feed.refreshRevision,
+                _library.feedForId(feed.id)?.refreshRevision !=
+                feed.refreshRevision,
           ) ||
-          state.feeds.length != _feeds.length) {
+          state.feeds.length != feeds.length) {
         await reloadPersistedState(notify: false);
       } else {
-        _setFeeds(state.feeds);
-        _settings = state.settings;
+        _library.setFeeds(state.feeds);
+        _preferences.value = state.settings;
       }
       notifyListeners();
     }
@@ -1692,7 +1411,7 @@ class ReaderController extends ChangeNotifier {
       _refreshingFeedIds.contains(sourceId);
 
   bool isFeedEffectivelyAutoRefreshEnabled(FeedSource source) {
-    switch (_settings.autoRefreshMode) {
+    switch (settings.autoRefreshMode) {
       case AutoRefreshMode.allOff:
         return false;
       case AutoRefreshMode.partial:
@@ -1703,7 +1422,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   bool isFeedNotificationConfigurable(FeedSource source) {
-    if (_settings.autoRefreshMode == AutoRefreshMode.allOn) {
+    if (settings.autoRefreshMode == AutoRefreshMode.allOn) {
       return source.enabled;
     }
     return source.enabled && source.autoRefreshEnabled;
@@ -1714,53 +1433,29 @@ class ReaderController extends ChangeNotifier {
   }
 
   int effectiveAutoRefreshIntervalMinutesForFeed(FeedSource source) {
-    if (_settings.autoRefreshMode == AutoRefreshMode.allOn) {
-      return _settings.globalAutoRefreshIntervalMinutes;
+    if (settings.autoRefreshMode == AutoRefreshMode.allOn) {
+      return settings.globalAutoRefreshIntervalMinutes;
     }
     return source.autoRefreshIntervalMinutes;
   }
 
-  int unreadCountForSource(String? sourceId) {
-    if (sourceId == null) {
-      return _totalUnreadCount;
-    }
-    return _sourceStatsById[sourceId]?.unreadCount ?? 0;
-  }
+  int unreadCountForSource(String? sourceId) =>
+      _library.unreadCountForSource(sourceId);
 
-  int articleCountForSource(String? sourceId) {
-    if (sourceId == null) {
-      return _articles.length;
-    }
-    return _sourceStatsById[sourceId]?.articleCount ?? 0;
-  }
+  int articleCountForSource(String? sourceId) =>
+      _library.articleCountForSource(sourceId);
 
-  String sourceTitleForArticle(Article article) {
-    return _feedById(article.sourceId)?.title ??
-        _archivedSources[article.sourceId]?.title ??
-        _strings.unknownSource;
-  }
+  String sourceTitleForArticle(Article article) =>
+      _library.sourceTitleForArticle(article) ?? _strings.unknownSource;
+  Article? articleForId(String articleId) => _library.articleForId(articleId);
 
-  Article? articleForId(String articleId) => _articleById(articleId);
+  FeedSource? feedForId(String feedId) => _library.feedForId(feedId);
 
-  FeedSource? feedForId(String feedId) => _feedById(feedId);
+  String? sourceIconForArticle(Article article) =>
+      _library.sourceIconForArticle(article);
 
-  String? sourceIconForArticle(Article article) {
-    return _feedById(article.sourceId)?.iconUrl ??
-        _archivedSources[article.sourceId]?.iconUrl;
-  }
-
-  DateTime? lastSyncedAtForSource(String? sourceId) {
-    if (sourceId == null) {
-      final Iterable<DateTime> values = _feeds
-          .map((FeedSource source) => source.lastFetchedAt)
-          .whereType<DateTime>();
-      if (values.isEmpty) {
-        return null;
-      }
-      return values.reduce((DateTime a, DateTime b) => a.isAfter(b) ? a : b);
-    }
-    return _feedById(sourceId)?.lastFetchedAt;
-  }
+  DateTime? lastSyncedAtForSource(String? sourceId) =>
+      _library.lastSyncedAtForSource(sourceId);
 
   void clearError() {
     _errorMessage = null;
@@ -1772,55 +1467,29 @@ class ReaderController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> navigateToHomeFromNotification() async {
-    _currentRoute = AppRouteId.allArticles;
-    _lastWorkspaceRoute = AppRouteId.allArticles;
-    _activeSourceId = null;
-    _selectedArticleId = null;
-    _compactReaderOpen = false;
-    notifyListeners();
-  }
+  Future<void> navigateToHomeFromNotification() =>
+      _workspace.navigateToHomeFromNotification();
 
-  Future<void> navigateToSourceFromNotification(String sourceId) async {
-    final FeedSource? source = _feedById(sourceId);
-    if (source == null) {
-      await navigateToHomeFromNotification();
-      return;
-    }
-    _currentRoute = AppRouteId.allArticles;
-    _lastWorkspaceRoute = AppRouteId.allArticles;
-    _activeSourceId = source.id;
-    _selectedArticleId = null;
-    _compactReaderOpen = false;
-    notifyListeners();
-  }
+  Future<void> navigateToSourceFromNotification(String sourceId) =>
+      _workspace.navigateToSourceFromNotification(sourceId);
 
   Future<void> navigateToArticleFromNotification(String articleId) async {
-    final Article? article = _articleById(articleId);
-    if (article == null) {
-      await navigateToHomeFromNotification();
-      return;
-    }
-    _currentRoute = AppRouteId.allArticles;
-    _lastWorkspaceRoute = AppRouteId.allArticles;
-    final FeedSource? source = _feedById(article.sourceId);
-    if (source != null) {
-      _activeSourceId = source.id;
-    }
+    final article = await _workspace.prepareArticleNotification(articleId);
+    if (article == null) return;
     await selectArticle(article, openInReaderRoute: true);
   }
 
   Future<void> _loadReadingState() async {
     _readingPositions = await _store.loadReadingPositions();
-    _archivedSources = await _store.loadArchivedSources();
+    _library.setArchivedSources(await _store.loadArchivedSources());
     _cachedFullTextIds = await _store.loadCachedFullTextIds();
     _loadedFullTexts.removeWhere(
       (id, entry) =>
           !_cachedFullTextIds.contains(id) ||
-          _articleById(id)?.url.trim() != entry.url,
+          _library.articleForId(id)?.url.trim() != entry.url,
     );
     _activeFullTextIds.retainAll(_loadedFullTexts.keys);
-    _fullTextErrors.removeWhere((id, _) => !_articlesById.containsKey(id));
+    _fullTextErrors.removeWhere((id, _) => _library.articleForId(id) == null);
   }
 
   Future<void> _loadUserState() async {
@@ -1831,86 +1500,9 @@ class ReaderController extends ChangeNotifier {
       return;
     }
 
-    _currentUser = await _store.loadUserProfile(identityCode) ??
+    _currentUser =
+        await _store.loadUserProfile(identityCode) ??
         await _createLocalUserProfile(identityCode);
-  }
-
-  // Keep read-heavy indexes in sync at mutation boundaries so UI getters stay cheap.
-  void _setFeeds(List<FeedSource> feeds) {
-    _feeds = feeds;
-    _feedsVersion += 1;
-    _rebuildDerivedState();
-  }
-
-  void _setArticles(List<Article> articles) {
-    _articles = articles;
-    _articlesVersion += 1;
-    _rebuildDerivedState();
-  }
-
-  Future<void> _updateSettings(
-      ReaderSettings Function(ReaderSettings) change) async {
-    if (!isReady) return;
-    _settings = await _store.updateSettings(change);
-    notifyListeners();
-  }
-
-  void _rebuildFeedIndex() {
-    _readonlyFeeds = List<FeedSource>.unmodifiable(_feeds);
-    _feedsById = Map<String, FeedSource>.unmodifiable(<String, FeedSource>{
-      for (final FeedSource source in _feeds) source.id: source,
-    });
-  }
-
-  void _rebuildDerivedState() {
-    _rebuildFeedIndex();
-    _readonlyArticles = List<Article>.unmodifiable(_articles);
-    _articlesById = Map<String, Article>.unmodifiable(<String, Article>{
-      for (final Article article in _articles) article.id: article,
-    });
-
-    final Map<String, _SourceStats> stats = <String, _SourceStats>{
-      for (final FeedSource source in _feeds)
-        source.id: const _SourceStats(articleCount: 0, unreadCount: 0),
-    };
-    int totalUnreadCount = 0;
-    for (final Article article in _articles) {
-      final _SourceStats previous = stats[article.sourceId] ??
-          const _SourceStats(articleCount: 0, unreadCount: 0);
-      final int nextUnreadCount =
-          previous.unreadCount + (article.isRead ? 0 : 1);
-      stats[article.sourceId] = _SourceStats(
-        articleCount: previous.articleCount + 1,
-        unreadCount: nextUnreadCount,
-      );
-      if (!article.isRead) {
-        totalUnreadCount += 1;
-      }
-    }
-    _sourceStatsById = Map<String, _SourceStats>.unmodifiable(stats);
-    _totalUnreadCount = totalUnreadCount;
-    _visibleArticlesCacheKey = null;
-    _visibleArticlesCache = const <Article>[];
-  }
-
-  String _visibleArticlesCacheSignature() {
-    return '${_currentRoute.name}|${_bookmarkFilter.name}|'
-        '${_activeSourceId ?? ''}|${_selectedArticleId ?? ''}|'
-        '$_showOnlyUnread|$_feedsVersion|$_articlesVersion';
-  }
-
-  FeedSource? _feedById(String? id) {
-    if (id == null) {
-      return null;
-    }
-    return _feedsById[id];
-  }
-
-  Article? _articleById(String? id) {
-    if (id == null) {
-      return null;
-    }
-    return _articlesById[id];
   }
 
   Future<void> _updateArticle(
@@ -1931,9 +1523,7 @@ class ReaderController extends ChangeNotifier {
       return;
     }
     _pendingArticles.remove(id);
-    _setArticles([
-      for (final item in _articles) item.id == id ? updated : item,
-    ]);
+    _library.applyArticle(updated);
     _markContentChangedForAutoSync();
     notifyListeners();
   }
@@ -1944,8 +1534,8 @@ class ReaderController extends ChangeNotifier {
     required bool syncIdentityIfNeeded,
   }) async {
     if (syncIdentityIfNeeded) {
-      final CloudUserLookupResult userLookup =
-          await _identitySyncService.getUser(profile.identityCode);
+      final CloudUserLookupResult userLookup = await _identitySyncService
+          .getUser(profile.identityCode);
       if (!userLookup.exists) {
         await _identitySyncService.createUser(
           profile.identityCode,
@@ -2048,22 +1638,26 @@ class ReaderController extends ChangeNotifier {
         syncIdentityIfNeeded: false,
       );
       _contentCloudSyncPending = false;
-      _currentUser = await _persistUserProfile(profile.copyWith(
-        lastCloudSyncAt: DateTime.now(),
-        lastCloudSyncStatus: CloudSyncStatus.synced,
-        lastCloudSyncMessage: _cloudContentAutoSyncCompletedMessage,
-      ));
+      _currentUser = await _persistUserProfile(
+        profile.copyWith(
+          lastCloudSyncAt: DateTime.now(),
+          lastCloudSyncStatus: CloudSyncStatus.synced,
+          lastCloudSyncMessage: _cloudContentAutoSyncCompletedMessage,
+        ),
+      );
       _statusMessage = _cloudContentAutoSyncCompletedMessage;
     } on CloudServiceException catch (error) {
       final UserProfile? latest = _currentUser;
       if (latest != null) {
-        _currentUser = await _persistUserProfile(latest.copyWith(
-          lastCloudSyncStatus: CloudSyncStatus.failed,
-          lastCloudSyncMessage: _cloudOperationMessage(
-            error,
-            fallback: _cloudContentAutoSyncFailedMessage,
+        _currentUser = await _persistUserProfile(
+          latest.copyWith(
+            lastCloudSyncStatus: CloudSyncStatus.failed,
+            lastCloudSyncMessage: _cloudOperationMessage(
+              error,
+              fallback: _cloudContentAutoSyncFailedMessage,
+            ),
           ),
-        ));
+        );
       }
       _errorMessage = _cloudOperationMessage(
         error,
@@ -2100,10 +1694,7 @@ class ReaderController extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> _runBusy(
-    String status,
-    Future<void> Function() action,
-  ) async {
+  Future<void> _runBusy(String status, Future<void> Function() action) async {
     if (!isReady) return;
     _errorMessage = null;
     _statusMessage = status;
@@ -2180,16 +1771,14 @@ class ReaderController extends ChangeNotifier {
     required String initialUserName,
   }) async {
     final DateTime now = DateTime.now();
-    final UserProfile profile = UserProfile.createEmpty(
-      identityCode,
-      now: now,
-    ).copyWith(
-      displayName: _normalizeCloudUserName(initialUserName),
-      updatedAt: now,
-      lastCloudSyncStatus: CloudSyncStatus.failed,
-      lastCloudSyncMessage: _accountCloudCreatePendingMessage,
-      pendingCloudCreate: true,
-    );
+    final UserProfile profile = UserProfile.createEmpty(identityCode, now: now)
+        .copyWith(
+          displayName: _normalizeCloudUserName(initialUserName),
+          updatedAt: now,
+          lastCloudSyncStatus: CloudSyncStatus.failed,
+          lastCloudSyncMessage: _accountCloudCreatePendingMessage,
+          pendingCloudCreate: true,
+        );
     return _persistUserProfile(profile);
   }
 
@@ -2207,7 +1796,7 @@ class ReaderController extends ChangeNotifier {
     final DateTime now = DateTime.now();
     final UserProfile baseProfile =
         await _store.loadUserProfile(identityCode) ??
-            UserProfile.createEmpty(identityCode, now: now);
+        UserProfile.createEmpty(identityCode, now: now);
     final UserProfile nextProfile = baseProfile.copyWith(
       displayName: _normalizeCloudUserName(userName),
       updatedAt: now,
@@ -2236,7 +1825,8 @@ class ReaderController extends ChangeNotifier {
     String? zhHant,
     required String en,
   }) {
-    final Locale locale = _settings.appLanguageMode.explicitLocale ??
+    final Locale locale =
+        settings.appLanguageMode.explicitLocale ??
         PlatformDispatcher.instance.locale;
     if (locale.languageCode == 'zh') {
       final bool traditional =
@@ -2554,8 +2144,9 @@ class ReaderController extends ChangeNotifier {
     _syncingPendingAccountState = true;
     try {
       UserProfile profile = currentProfile;
-      final String normalizedUserName =
-          _normalizeCloudUserName(profile.displayName);
+      final String normalizedUserName = _normalizeCloudUserName(
+        profile.displayName,
+      );
 
       if (profile.pendingCloudCreate && _identitySyncService.isConfigured) {
         try {
@@ -2568,12 +2159,14 @@ class ReaderController extends ChangeNotifier {
             rethrow;
           }
         }
-        profile = await _persistUserProfile(profile.copyWith(
-          pendingCloudCreate: false,
-          pendingCloudProfileSync: true,
-          lastCloudSyncStatus: CloudSyncStatus.failed,
-          lastCloudSyncMessage: _accountCloudCreatePendingMessage,
-        ));
+        profile = await _persistUserProfile(
+          profile.copyWith(
+            pendingCloudCreate: false,
+            pendingCloudProfileSync: true,
+            lastCloudSyncStatus: CloudSyncStatus.failed,
+            lastCloudSyncMessage: _accountCloudCreatePendingMessage,
+          ),
+        );
       }
 
       if (profile.pendingCloudProfileSync &&
@@ -2582,9 +2175,9 @@ class ReaderController extends ChangeNotifier {
           profile.identityCode,
           normalizedUserName,
         );
-        profile = await _persistUserProfile(profile.copyWith(
-          pendingCloudProfileSync: false,
-        ));
+        profile = await _persistUserProfile(
+          profile.copyWith(pendingCloudProfileSync: false),
+        );
       }
 
       if (_contentSyncService.isConfigured &&
@@ -2599,32 +2192,36 @@ class ReaderController extends ChangeNotifier {
             'image/jpeg',
           );
         }
-        profile = await _persistUserProfile(profile.copyWith(
-          pendingCloudAvatarSync: false,
-        ));
+        profile = await _persistUserProfile(
+          profile.copyWith(pendingCloudAvatarSync: false),
+        );
       }
 
       final bool hasRemainingPending = profile.hasPendingAccountSync;
-      profile = await _persistUserProfile(profile.copyWith(
-        lastCloudSyncAt: DateTime.now(),
-        lastCloudSyncStatus: hasRemainingPending
-            ? CloudSyncStatus.failed
-            : CloudSyncStatus.synced,
-        lastCloudSyncMessage: hasRemainingPending
-            ? _accountCloudAutoSyncPendingMessage
-            : _accountCloudAutoSyncCompletedMessage,
-      ));
+      profile = await _persistUserProfile(
+        profile.copyWith(
+          lastCloudSyncAt: DateTime.now(),
+          lastCloudSyncStatus: hasRemainingPending
+              ? CloudSyncStatus.failed
+              : CloudSyncStatus.synced,
+          lastCloudSyncMessage: hasRemainingPending
+              ? _accountCloudAutoSyncPendingMessage
+              : _accountCloudAutoSyncCompletedMessage,
+        ),
+      );
       _currentUser = profile;
     } on CloudServiceException catch (error) {
       final UserProfile? latest = _currentUser;
       if (latest != null) {
-        _currentUser = await _persistUserProfile(latest.copyWith(
-          lastCloudSyncStatus: CloudSyncStatus.failed,
-          lastCloudSyncMessage: _cloudOperationMessage(
-            error,
-            fallback: _accountCloudAutoSyncPendingMessage,
+        _currentUser = await _persistUserProfile(
+          latest.copyWith(
+            lastCloudSyncStatus: CloudSyncStatus.failed,
+            lastCloudSyncMessage: _cloudOperationMessage(
+              error,
+              fallback: _accountCloudAutoSyncPendingMessage,
+            ),
           ),
-        ));
+        );
       }
     } finally {
       _syncingPendingAccountState = false;
@@ -2637,9 +2234,9 @@ class ReaderController extends ChangeNotifier {
     if (rawFeeds is! List<dynamic>) {
       return <FeedSource>[];
     }
-    return rawFeeds
-        .whereType<Map<dynamic, dynamic>>()
-        .map((Map<dynamic, dynamic> json) {
+    return rawFeeds.whereType<Map<dynamic, dynamic>>().map((
+      Map<dynamic, dynamic> json,
+    ) {
       return FeedSource.fromJson(Map<String, dynamic>.from(json));
     }).toList();
   }
@@ -2649,11 +2246,11 @@ class ReaderController extends ChangeNotifier {
     if (rawArticles is! List<dynamic>) {
       return <Article>[];
     }
-    return rawArticles
-        .whereType<Map<dynamic, dynamic>>()
-        .map((Map<dynamic, dynamic> json) {
-      return Article.fromJson(Map<String, dynamic>.from(json));
-    }).toList()
+    return rawArticles.whereType<Map<dynamic, dynamic>>().map((
+        Map<dynamic, dynamic> json,
+      ) {
+        return Article.fromJson(Map<String, dynamic>.from(json));
+      }).toList()
       ..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt));
   }
 
@@ -2663,9 +2260,7 @@ class ReaderController extends ChangeNotifier {
   ) async {
     if (avatarBytes == null) {
       await _store.deleteUserAvatar(profile.identityCode);
-      return profile.copyWith(
-        clearAvatarPath: true,
-      );
+      return profile.copyWith(clearAvatarPath: true);
     }
 
     final Uint8List normalizedAvatar = _normalizeAvatarBytesAsJpg(avatarBytes);
@@ -2673,9 +2268,7 @@ class ReaderController extends ChangeNotifier {
       profile.identityCode,
       normalizedAvatar,
     );
-    return profile.copyWith(
-      avatarPath: avatarPath,
-    );
+    return profile.copyWith(avatarPath: avatarPath);
   }
 
   Uint8List _buildCenteredSquareAvatar(Uint8List sourceBytes) {
@@ -2706,9 +2299,11 @@ class ReaderController extends ChangeNotifier {
       throw FormatException(_strings.accountAvatarUnsupported);
     }
     final img.Image resized = decoded.width > 512 || decoded.height > 512
-        ? img.copyResize(decoded,
+        ? img.copyResize(
+            decoded,
             width: decoded.width >= decoded.height ? 512 : null,
-            height: decoded.height > decoded.width ? 512 : null)
+            height: decoded.height > decoded.width ? 512 : null,
+          )
         : decoded;
     return Uint8List.fromList(img.encodeJpg(resized, quality: 88));
   }
