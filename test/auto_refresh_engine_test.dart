@@ -742,7 +742,7 @@ class _PausedFeedRequest extends RssService {
   final Completer<ParsedFeedResult> response = Completer<ParsedFeedResult>();
 
   @override
-  Future<ParsedFeedResult> fetchFeed(String rawUrl) {
+  Future<ParsedFeedResult> fetchSubscription(FeedSource source) {
     if (!started.isCompleted) {
       started.complete();
     }

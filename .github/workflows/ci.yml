@@ -258,3 +258,28 @@ jobs:
           cd "$app_dir"
           flutter pub get
           flutter build apk --debug
+
+  android-app-build:
+    name: Resonance Android app build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          architecture: x64
+          cache: true
+      - name: Resolve and generate application dependencies
+        run: |
+          flutter pub get
+          dart run build_runner build
+      - name: Build actual Android app
+        run: flutter build apk --debug

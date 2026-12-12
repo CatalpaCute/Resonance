@@ -13,6 +13,8 @@ class Article {
     required this.id,
     required this.sourceId,
     required this.title,
+    this.entryIdentity,
+    this.publishedAtEstimated = false,
     this.author,
     required this.publishedAt,
     this.summary,
@@ -28,6 +30,8 @@ class Article {
   final String id;
   final String sourceId;
   final String title;
+  final String? entryIdentity;
+  final bool publishedAtEstimated;
   final String? author;
   final DateTime publishedAt;
   final String? summary;
@@ -59,6 +63,8 @@ class Article {
     String? id,
     String? sourceId,
     String? title,
+    String? entryIdentity,
+    bool? publishedAtEstimated,
     String? author,
     DateTime? publishedAt,
     String? summary,
@@ -79,6 +85,8 @@ class Article {
       id: id ?? this.id,
       sourceId: sourceId ?? this.sourceId,
       title: title ?? this.title,
+      entryIdentity: entryIdentity ?? this.entryIdentity,
+      publishedAtEstimated: publishedAtEstimated ?? this.publishedAtEstimated,
       author: clearAuthor ? null : (author ?? this.author),
       publishedAt: publishedAt ?? this.publishedAt,
       summary: clearSummary ? null : (summary ?? this.summary),
@@ -97,6 +105,8 @@ class Article {
       'id': id,
       'sourceId': sourceId,
       'title': title,
+      if (entryIdentity != null) 'entryIdentity': entryIdentity,
+      if (publishedAtEstimated) 'publishedAtEstimated': true,
       'author': author,
       'publishedAt': publishedAt.toIso8601String(),
       'summary': summary,
@@ -115,6 +125,8 @@ class Article {
       id: json['id'] as String,
       sourceId: json['sourceId'] as String,
       title: json['title'] as String? ?? '未命名文章',
+      entryIdentity: json['entryIdentity'] as String?,
+      publishedAtEstimated: json['publishedAtEstimated'] as bool? ?? false,
       author: json['author'] as String?,
       publishedAt: DateTime.tryParse(json['publishedAt'] as String? ?? '') ??
           DateTime.now(),

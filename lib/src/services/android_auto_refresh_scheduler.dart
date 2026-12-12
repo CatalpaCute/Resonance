@@ -26,25 +26,33 @@ void resonanceAutoRefreshCallbackDispatcher() {
     final AutoRefreshEngine engine = AutoRefreshEngine.defaultInstance();
 
     try {
+      AutoRefreshRunResult? result;
       try {
-        final AutoRefreshRunResult result =
-            await engine.refreshPersistedDueFeeds();
-        final persistedState = await engine.loadPersistedState();
-        await SubscriptionNotificationService.showBackgroundAutoRefreshNotifications(
-          settings: persistedState.settings,
-          result: result,
-        );
+        result = await engine.refreshPersistedDueFeeds();
       } catch (error, stackTrace) {
         debugPrint('Auto-refresh worker failed: $error\n$stackTrace');
       }
 
-      try {
-        await AndroidAutoRefreshScheduler.syncFromPersistedState(engine: engine);
-      } catch (error, stackTrace) {
-        debugPrint('Auto-refresh worker reschedule failed: $error\n$stackTrace');
+      final state = await engine.loadRefreshSchedule();
+      if (result != null) {
+        try {
+          await SubscriptionNotificationService.showBackgroundAutoRefreshNotifications(
+            settings: state.settings,
+            result: result,
+          );
+        } catch (error, stackTrace) {
+          debugPrint('Auto-refresh notification failed: $error\n$stackTrace');
+        }
       }
-
+      await AndroidAutoRefreshScheduler.syncFromSnapshot(
+        settings: state.settings,
+        feeds: state.feeds,
+        engine: engine,
+      );
       return true;
+    } catch (error, stackTrace) {
+      debugPrint('Auto-refresh worker reschedule failed: $error\n$stackTrace');
+      return false;
     } finally {
       try {
         await engine.close();
@@ -75,21 +83,6 @@ class AndroidAutoRefreshScheduler {
       return;
     }
     await Workmanager().cancelByUniqueName(kAndroidAutoRefreshUniqueWorkName);
-  }
-
-  static Future<void> syncFromPersistedState({
-    required AutoRefreshEngine engine,
-  }) async {
-    if (!isSupported) {
-      return;
-    }
-
-    final state = await engine.loadPersistedState();
-    await syncFromSnapshot(
-      settings: state.settings,
-      feeds: state.feeds,
-      engine: engine,
-    );
   }
 
   static Future<void> syncFromSnapshot({

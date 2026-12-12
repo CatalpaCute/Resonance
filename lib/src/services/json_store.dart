@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/article.dart';
 import '../models/feed_source.dart';
+import '../models/feed_refresh.dart';
 import '../models/reader_settings.dart';
 import '../models/user_profile.dart';
 import '../storage/library_database.dart';
@@ -54,6 +55,64 @@ class JsonStore {
     );
   }
 
+  Future<Article?> updateArticleFlags(
+    String id, {
+    ArticleReadState? readState,
+    bool? starred,
+    bool? savedForLater,
+  }) async => (await _database()).updateArticleFlags(
+    id,
+    readState: readState,
+    starred: starred,
+    savedForLater: savedForLater,
+  );
+
+  Future<void> deleteFeed(String id) async =>
+      (await _database()).deleteFeed(id);
+
+  Future<void> moveFeed(String id, {String? beforeId}) async =>
+      (await _database()).moveFeed(id, beforeId: beforeId);
+
+  Future<({List<FeedSource> feeds, ReaderSettings settings})>
+  loadRefreshSchedule() async => (await _database()).loadRefreshSchedule();
+
+  Future<List<FeedSource>> addSubscriptions(
+    List<FeedSource> feeds,
+    Map<String, FeedRefresh> initial, {
+    required bool prepend,
+  }) async =>
+      (await _database()).addSubscriptions(feeds, initial, prepend: prepend);
+
+  Future<void> editSubscription(
+    FeedSource original,
+    FeedSource edited,
+    FeedRefresh? initial,
+  ) async => (await _database()).editSubscription(original, edited, initial);
+
+  Future<RefreshCommit> commitRefreshes(
+    List<FeedRefresh> refreshes, {
+    required DateTime fetchedAt,
+    ReaderSettings? expectedSettings,
+  }) async => (await _database()).commitRefreshes(
+    refreshes,
+    fetchedAt: fetchedAt,
+    expectedSettings: expectedSettings,
+  );
+
+  Future<FeedSource?> recordRefreshFailure(
+    FeedSource source, {
+    ReaderSettings? expectedSettings,
+    DateTime? retryAfter,
+  }) async => (await _database()).recordRefreshFailure(
+    source,
+    expectedSettings: expectedSettings,
+    retryAfter: retryAfter,
+  );
+
+  Future<int> importSubscriptions(List<FeedSource> candidates) async {
+    return (await _database()).importSubscriptions(candidates);
+  }
+
   Future<void> saveFeeds(List<FeedSource> feeds) async {
     await (await _database()).saveFeeds(feeds);
   }
@@ -78,19 +137,8 @@ class JsonStore {
     );
   }
 
-  Future<({
-    List<FeedSource> updatedSources,
-    List<Article> newArticles,
-  })> mergeAutoRefreshResults({
-    required List<
-            ({
-              FeedSource source,
-              String? fetchedTitle,
-              String? fetchedSiteUrl,
-              String? fetchedIconUrl,
-              List<Article> articles,
-            })>
-        refreshes,
+  Future<RefreshSummary> mergeAutoRefreshResults({
+    required List<FeedRefreshInput> refreshes,
     required ReaderSettings expectedSettings,
     required DateTime fetchedAt,
   }) async {
@@ -101,19 +149,8 @@ class JsonStore {
     );
   }
 
-  Future<({
-    List<FeedSource> updatedSources,
-    List<Article> newArticles,
-  })> mergeManualRefreshResults({
-    required List<
-            ({
-              FeedSource source,
-              String? fetchedTitle,
-              String? fetchedSiteUrl,
-              String? fetchedIconUrl,
-              List<Article> articles,
-            })>
-        refreshes,
+  Future<RefreshSummary> mergeManualRefreshResults({
+    required List<FeedRefreshInput> refreshes,
     required DateTime fetchedAt,
   }) async {
     return (await _database()).mergeManualRefreshResults(
@@ -384,6 +421,7 @@ class JsonStore {
           'author',
           'summary',
           'summaryHtml',
+          'entryIdentity',
           'content',
           'contentHtml',
           'url',
@@ -408,7 +446,7 @@ class JsonStore {
       }
       _validateOptionalBools(
         item,
-        const <String>['starred', 'savedForLater'],
+        const <String>['starred', 'savedForLater', 'publishedAtEstimated'],
         'articles.json[$index]',
       );
 
