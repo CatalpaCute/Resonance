@@ -32,6 +32,8 @@ import '../services/subscription_service.dart';
 
 import 'library/library_state.dart';
 import 'reader/reader_workspace.dart';
+import 'reader/reading_service.dart';
+import 'reader/full_text_coordinator.dart';
 import 'settings/settings_coordinator.dart';
 
 enum LibraryStartupState { loading, migrating, ready, recoveryRequired }
@@ -84,14 +86,21 @@ class ReaderController extends ChangeNotifier {
   String? _errorMessage;
   String? _statusMessage;
   final Set<String> _refreshingFeedIds = <String>{};
-  Map<String, ArticleReadingPosition> _readingPositions =
-      <String, ArticleReadingPosition>{};
-  Set<String> _cachedFullTextIds = <String>{};
-  final Map<String, CachedFullText> _loadedFullTexts =
-      <String, CachedFullText>{};
-  final Set<String> _activeFullTextIds = <String>{};
-  final Set<String> _extractingFullTextIds = <String>{};
-  final Map<String, String> _fullTextErrors = <String, String>{};
+  late final _reading = ReadingService(
+    store: _store,
+    articleForId: articleForId,
+    ready: () => isReady,
+    onCommitted: _articleCommitted,
+  );
+  late final _fullText = FullTextCoordinator(
+    store: _store,
+    extractor: _fullTextExtractor,
+    articleForId: articleForId,
+    ready: () => isReady,
+    strings: () => _strings,
+    onChanged: notifyListeners,
+    onStatus: (message) => _statusMessage = message,
+  );
   bool _syncingPendingAccountState = false;
   Timer? _contentCloudSyncDebounceTimer;
   bool _contentCloudSyncPending = false;
@@ -312,215 +321,73 @@ class ReaderController extends ChangeNotifier {
     _workspace.openArticle(article.id, openInReaderRoute: openInReaderRoute);
     if (!article.isRead &&
         settings.markAsReadBehavior == MarkAsReadBehavior.onOpen) {
-      await _updateArticle(article.id, readState: ArticleReadState.read);
+      await _reading.markOpened(article.id);
     } else {
       notifyListeners();
     }
   }
 
-  Future<void> markArticleAsRead(Article article) async {
-    final Article? current = _library.articleForId(article.id);
-    if (current == null || current.isRead) {
-      return;
-    }
-    await _updateArticle(current.id, readState: ArticleReadState.read);
-  }
+  Future<void> markArticleAsRead(Article article) =>
+      _reading.markArticleAsRead(article);
 
-  ArticleReadingPosition? readingPositionFor(String articleId) {
-    return _readingPositions[articleId];
-  }
+  ArticleReadingPosition? readingPositionFor(String articleId) =>
+      _reading.readingPositionFor(articleId);
 
-  bool isViewingFullText(String articleId) {
-    return _activeFullTextIds.contains(articleId) &&
-        _loadedFullTexts.containsKey(articleId);
-  }
+  bool isViewingFullText(String articleId) =>
+      _fullText.isViewingFullText(articleId);
 
-  bool hasCachedFullText(String articleId) {
-    return _cachedFullTextIds.contains(articleId) ||
-        _loadedFullTexts.containsKey(articleId);
-  }
+  bool hasCachedFullText(String articleId) =>
+      _fullText.hasCachedFullText(articleId);
 
-  bool isExtractingFullText(String articleId) {
-    return _extractingFullTextIds.contains(articleId);
-  }
+  bool isExtractingFullText(String articleId) =>
+      _fullText.isExtractingFullText(articleId);
 
-  String? fullTextErrorFor(String articleId) {
-    return _fullTextErrors[articleId];
-  }
+  String? fullTextErrorFor(String articleId) =>
+      _fullText.fullTextErrorFor(articleId);
 
-  CachedFullText? activeFullTextFor(String articleId) {
-    if (!_activeFullTextIds.contains(articleId)) {
-      return null;
-    }
-    return _loadedFullTexts[articleId];
-  }
+  CachedFullText? activeFullTextFor(String articleId) =>
+      _fullText.activeFullTextFor(articleId);
 
-  void useOriginalContentForArticle(String articleId) {
-    final bool removedActive = _activeFullTextIds.remove(articleId);
-    final bool removedError = _fullTextErrors.remove(articleId) != null;
-    if (removedActive || removedError) {
-      notifyListeners();
-    }
-  }
+  void useOriginalContentForArticle(String articleId) =>
+      _fullText.useOriginalContentForArticle(articleId);
 
-  void dismissFullTextError(String articleId) {
-    if (_fullTextErrors.remove(articleId) != null) {
-      notifyListeners();
-    }
-  }
+  void dismissFullTextError(String articleId) =>
+      _fullText.dismissFullTextError(articleId);
 
-  Future<void> toggleFullTextForArticle(Article article) async {
-    if (isViewingFullText(article.id)) {
-      useOriginalContentForArticle(article.id);
-      return;
-    }
-    await extractFullTextForArticle(article);
-  }
+  Future<void> toggleFullTextForArticle(Article article) =>
+      _fullText.toggleFullTextForArticle(article);
 
   Future<void> extractFullTextForArticle(
     Article article, {
     bool forceRefresh = false,
-  }) async {
-    final String articleId = article.id;
-    if (!isReady ||
-        _library.articleForId(articleId)?.url != article.url ||
-        _extractingFullTextIds.contains(articleId)) {
-      return;
-    }
-
-    _fullTextErrors.remove(articleId);
-
-    if (!forceRefresh) {
-      final CachedFullText? inMemory = _loadedFullTexts[articleId];
-      if (inMemory != null) {
-        _activeFullTextIds.add(articleId);
-        notifyListeners();
-        return;
-      }
-      if (_cachedFullTextIds.contains(articleId)) {
-        final CachedFullText? stored = await _store.loadFullTextCache(
-          articleId,
-        );
-        if (_library.articleForId(articleId)?.url != article.url) return;
-        if (stored != null && stored.url == article.url.trim()) {
-          _loadedFullTexts[articleId] = stored;
-          _activeFullTextIds.add(articleId);
-          notifyListeners();
-          return;
-        }
-        _cachedFullTextIds.remove(articleId);
-      }
-    }
-
-    if (article.url.trim().isEmpty) {
-      _fullTextErrors[articleId] = _strings.fullTextMissingUrl;
-      notifyListeners();
-      return;
-    }
-
-    _extractingFullTextIds.add(articleId);
-    notifyListeners();
-
-    try {
-      final ExtractedFullText extracted = await _fullTextExtractor
-          .extractFromUrl(article.url);
-      final CachedFullText entry = CachedFullText(
-        articleId: articleId,
-        url: article.url.trim(),
-        contentHtml: extracted.contentHtml,
-        contentText: extracted.contentText,
-        fetchedAt: DateTime.now().toUtc(),
-        title: extracted.title,
-      );
-      if (!await _store.saveFullTextCache(entry) ||
-          _library.articleForId(articleId)?.url != article.url) {
-        return;
-      }
-      _cachedFullTextIds.add(articleId);
-      _loadedFullTexts[articleId] = entry;
-      _activeFullTextIds.add(articleId);
-      _statusMessage = _strings.fullTextLoadedStatus;
-    } on Object {
-      if (_library.articleForId(articleId)?.url == article.url) {
-        _fullTextErrors[articleId] = _strings.fullTextExtractionFailed;
-      }
-    } finally {
-      _extractingFullTextIds.remove(articleId);
-      notifyListeners();
-    }
-  }
+  }) =>
+      _fullText.extractFullTextForArticle(article, forceRefresh: forceRefresh);
 
   Future<void> saveReadingPosition({
     required String articleId,
     required double scrollOffset,
     required double progressRatio,
-  }) async {
-    if (!isReady || _library.articleForId(articleId) == null) {
-      return;
-    }
-    final double normalizedOffset = scrollOffset.isFinite && scrollOffset > 0
-        ? scrollOffset
-        : 0;
-    final double normalizedRatio = progressRatio.isFinite
-        ? progressRatio.clamp(0.0, 1.0).toDouble()
-        : 0;
-    final ArticleReadingPosition candidate = ArticleReadingPosition(
-      articleId: articleId,
-      scrollOffset: normalizedOffset,
-      progressRatio: normalizedRatio,
-      updatedAt: DateTime.now().toUtc(),
-    );
-    if (!candidate.isMeaningful) {
-      if (_readingPositions.remove(articleId) != null) {
-        await _store.updateReadingPosition(candidate);
-      }
-      return;
-    }
-    final ArticleReadingPosition? existing = _readingPositions[articleId];
-    if (existing != null &&
-        (existing.scrollOffset - candidate.scrollOffset).abs() < 6 &&
-        (existing.progressRatio - candidate.progressRatio).abs() < 0.005) {
-      return;
-    }
-    _readingPositions[articleId] = candidate;
-    if (_readingPositions.length > 500) {
-      final List<ArticleReadingPosition> sorted =
-          _readingPositions.values.toList(growable: false)..sort(
-            (ArticleReadingPosition first, ArticleReadingPosition second) =>
-                second.updatedAt.compareTo(first.updatedAt),
-          );
-      _readingPositions = <String, ArticleReadingPosition>{
-        for (final ArticleReadingPosition item in sorted.take(500))
-          item.articleId: item,
-      };
-    }
-    await _store.updateReadingPosition(candidate);
-  }
+  }) => _reading.saveReadingPosition(
+    articleId: articleId,
+    scrollOffset: scrollOffset,
+    progressRatio: progressRatio,
+  );
 
   void closeReaderRoute() => _workspace.closeReaderRoute();
 
   void closeCompactReader() => _workspace.closeCompactReader();
 
-  Future<void> toggleReadState(Article article) async {
-    await _updateArticle(
-      article.id,
-      readState: article.isRead
-          ? ArticleReadState.unread
-          : ArticleReadState.read,
-    );
-  }
+  Future<void> toggleReadState(Article article) =>
+      _reading.toggleReadState(article);
 
   Future<void> toggleStarred(Article article) =>
-      _updateArticle(article.id, starred: !article.starred);
+      _reading.toggleStarred(article);
 
   Future<void> toggleSavedForLater(Article article) =>
-      _updateArticle(article.id, savedForLater: !article.savedForLater);
+      _reading.toggleSavedForLater(article);
 
-  Future<void> completeReadLaterArticle(Article article) async {
-    if (article.savedForLater) {
-      await _updateArticle(article.id, savedForLater: false);
-    }
-  }
+  Future<void> completeReadLaterArticle(Article article) =>
+      _reading.completeReadLaterArticle(article);
 
   Future<void> setShowOnlyUnread(bool value) =>
       _workspace.setShowOnlyUnread(value);
@@ -1320,10 +1187,7 @@ class ReaderController extends ChangeNotifier {
       final previous =
           _pendingArticles[article.id] ?? _library.articleForId(article.id);
       if (previous != null && previous.url != article.url) {
-        _loadedFullTexts.remove(article.id);
-        _activeFullTextIds.remove(article.id);
-        _cachedFullTextIds.remove(article.id);
-        _fullTextErrors.remove(article.id);
+        _fullText.invalidate(article.id);
       }
       _pendingArticles[article.id] = article;
     }
@@ -1480,16 +1344,9 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _loadReadingState() async {
-    _readingPositions = await _store.loadReadingPositions();
+    await _reading.load();
     _library.setArchivedSources(await _store.loadArchivedSources());
-    _cachedFullTextIds = await _store.loadCachedFullTextIds();
-    _loadedFullTexts.removeWhere(
-      (id, entry) =>
-          !_cachedFullTextIds.contains(id) ||
-          _library.articleForId(id)?.url.trim() != entry.url,
-    );
-    _activeFullTextIds.retainAll(_loadedFullTexts.keys);
-    _fullTextErrors.removeWhere((id, _) => _library.articleForId(id) == null);
+    await _fullText.load();
   }
 
   Future<void> _loadUserState() async {
@@ -1505,24 +1362,15 @@ class ReaderController extends ChangeNotifier {
         await _createLocalUserProfile(identityCode);
   }
 
-  Future<void> _updateArticle(
-    String id, {
-    ArticleReadState? readState,
-    bool? starred,
-    bool? savedForLater,
-  }) async {
-    if (!isReady) return;
-    final updated = await _store.updateArticleFlags(
-      id,
-      readState: readState,
-      starred: starred,
-      savedForLater: savedForLater,
-    );
+  Future<void> _articleCommitted(Article? updated) async {
     if (updated == null) {
       await reloadPersistedState();
       return;
     }
-    _pendingArticles.remove(id);
+    _pendingArticles.remove(updated.id);
+    if (articleForId(updated.id)?.url != updated.url) {
+      _fullText.invalidate(updated.id);
+    }
     _library.applyArticle(updated);
     _markContentChangedForAutoSync();
     notifyListeners();
