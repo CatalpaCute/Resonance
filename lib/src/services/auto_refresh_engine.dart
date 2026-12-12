@@ -1,10 +1,9 @@
-import 'dart:developer' as developer;
-
-import '../models/article.dart';
+import '../models/feed_refresh.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 import 'json_store.dart';
 import 'rss_service.dart';
+import 'subscription_service.dart';
 
 class AutoRefreshRunResult {
   const AutoRefreshRunResult({
@@ -53,26 +52,25 @@ class AutoRefreshNewArticle {
 /// 这样 Windows 托盘调度与 Android WorkManager 可以共享同一套核心，
 /// 避免两端对刷新时机、失败节流和文章合并策略出现漂移。
 class AutoRefreshEngine {
-  AutoRefreshEngine({
-    required JsonStore store,
-    required RssService rssService,
-  })  : _store = store,
-        _rssService = rssService;
+  AutoRefreshEngine({required JsonStore store, required RssService rssService})
+    : _store = store,
+      _subscriptions = SubscriptionService(store, rssService);
 
   final JsonStore _store;
-  final RssService _rssService;
+  final SubscriptionService _subscriptions;
 
   Future<void> close() => _store.close();
 
   factory AutoRefreshEngine.defaultInstance() {
-    return AutoRefreshEngine(
-      store: JsonStore(),
-      rssService: RssService(),
-    );
+    return AutoRefreshEngine(store: JsonStore(), rssService: RssService());
   }
 
-  Future<PersistedReaderState> loadPersistedState() {
-    return _store.load();
+  Future<({List<FeedSource> feeds, ReaderSettings settings})>
+  loadRefreshSchedule() async {
+    if (await _store.recoveryRequired) {
+      throw StateError('Library recovery is required.');
+    }
+    return _store.loadRefreshSchedule();
   }
 
   DateTime? nextRefreshAt({
@@ -144,7 +142,10 @@ class AutoRefreshEngine {
     }
 
     final DateTime cursor = now ?? DateTime.now();
-    final int intervalMinutes = settings.autoRefreshMode == AutoRefreshMode.allOn
+    final retryAt = source.sync.nextRetryAt;
+    if (retryAt != null) return retryAt;
+    final int intervalMinutes =
+        settings.autoRefreshMode == AutoRefreshMode.allOn
         ? settings.globalAutoRefreshIntervalMinutes
         : source.autoRefreshIntervalMinutes;
     final DateTime currentBoundary = alignedRefreshBoundaryAtOrBefore(
@@ -156,10 +157,7 @@ class AutoRefreshEngine {
       return currentBoundary;
     }
 
-    return nextAlignedRefreshBoundaryAfter(
-      cursor,
-      intervalMinutes,
-    );
+    return nextAlignedRefreshBoundaryAfter(cursor, intervalMinutes);
   }
 
   DateTime? latestAutoRefreshBaseTime(FeedSource source) {
@@ -237,155 +235,66 @@ class AutoRefreshEngine {
 
   Future<AutoRefreshRunResult> refreshPersistedDueFeeds({
     DateTime? now,
+    void Function(RefreshCommit commit)? onCommitted,
   }) async {
-    final PersistedReaderState state = await _store.load();
-    final DateTime cursor = now ?? DateTime.now();
-    final List<FeedSource> due = dueFeeds(
+    final state = await loadRefreshSchedule();
+    final due = dueFeeds(
       settings: state.settings,
       feeds: state.feeds,
-      now: cursor,
+      now: now,
     );
-    if (due.isEmpty) {
-      return const AutoRefreshRunResult(
-        attemptedCount: 0,
-        refreshedCount: 0,
-        sourceUpdates: <AutoRefreshSourceUpdate>[],
-      );
-    }
-
-    final List<FeedSource> attempts = await _store.markAutoRefreshAttempts(
-      candidates: due,
-      expectedSettings: state.settings,
-      attemptedAt: DateTime.now(),
-    );
-    if (attempts.isEmpty) {
-      return const AutoRefreshRunResult(
-        attemptedCount: 0,
-        refreshedCount: 0,
-        sourceUpdates: <AutoRefreshSourceUpdate>[],
-      );
-    }
-
-    // Fetch outside the transaction. The commit phase below re-reads the
-    // latest rows and applies only results that still belong to this attempt.
-    late final ({
-      List<FeedSource> updatedSources,
-      List<Article> newArticles,
-    }) merged;
-    try {
-      final List<Future<_FeedFetchResult?>> fetchFutures =
-          attempts.map((FeedSource source) async {
-        try {
-          final ParsedFeedResult parsed =
-              await _rssService.fetchFeed(source.url);
-          return _FeedFetchResult(source: source, parsedResult: parsed);
-        } catch (error, stackTrace) {
-          developer.log(
-            'Automatic refresh failed for ${source.url}',
-            name: 'AutoRefreshEngine',
-            error: error,
-            stackTrace: stackTrace,
-          );
-          return null;
-        }
-      }).toList();
-
-      final List<_FeedFetchResult?> fetchResults =
-          await Future.wait(fetchFutures);
-      final List<_FeedFetchResult> successfulResults =
-          fetchResults.whereType<_FeedFetchResult>().toList();
-
-      final List<
-          ({
-            FeedSource source,
-            String? fetchedTitle,
-            String? fetchedSiteUrl,
-            String? fetchedIconUrl,
-            List<Article> articles,
-          })> refreshes = successfulResults.map((_FeedFetchResult result) {
-        final FeedSource source = result.source;
-        final ParsedFeedResult parsed = result.parsedResult;
-        final List<Article> articles =
-            parsed.articles.map((ParsedArticleDraft draft) {
-          return Article(
-            id: _rssService.stableArticleId(source.id, draft),
-            sourceId: source.id,
-            title: draft.title,
-            author: draft.author,
-            publishedAt: draft.publishedAt,
-            summary: draft.summary,
-            summaryHtml: draft.summaryHtml,
-            content: draft.content,
-            contentHtml: draft.contentHtml,
-            url: draft.url,
-            readState: ArticleReadState.unread,
-            starred: false,
-            savedForLater: false,
-          );
-        }).toList(growable: false);
-        return (
-          source: source,
-          fetchedTitle: parsed.title,
-          fetchedSiteUrl: parsed.siteUrl,
-          fetchedIconUrl: parsed.iconUrl,
-          articles: articles,
-        );
-      }).toList(growable: false);
-
-      merged = await _store.mergeAutoRefreshResults(
-        refreshes: refreshes,
+    var attemptedCount = 0;
+    var refreshedCount = 0;
+    Future<AutoRefreshSourceUpdate?> refresh(FeedSource candidate) async {
+      // Queued feeds cannot time out while waiting for an earlier slow feed.
+      final attempts = await _store.markAutoRefreshAttempts(
+        candidates: [candidate],
         expectedSettings: state.settings,
-        fetchedAt: DateTime.now(),
+        attemptedAt: DateTime.now(),
       );
-    } finally {
-      // A failed fetch or failed merge must not leave a stale in-flight token
-      // that blocks a later attempt after the feed's settings have changed.
-      await _store.releaseAutoRefreshAttempts(candidates: attempts);
-    }
-
-    final List<AutoRefreshSourceUpdate> sourceUpdates =
-        <AutoRefreshSourceUpdate>[];
-    for (final FeedSource source in merged.updatedSources) {
-      final List<Article> sourceNewArticles = merged.newArticles
-          .where((Article article) => article.sourceId == source.id)
-          .toList(growable: false);
-      if (sourceNewArticles.isEmpty) {
-        continue;
+      if (attempts.isEmpty) return null;
+      attemptedCount++;
+      final RefreshCommit? commit;
+      try {
+        commit = await _subscriptions.refresh(
+          attempts.single,
+          expectedSettings: state.settings,
+        );
+      } catch (_) {
+        // Network failures consume the token when recording backoff. A failed
+        // database transaction rolls that deletion back and needs cleanup.
+        await _store.releaseAutoRefreshAttempts(candidates: attempts);
+        rethrow;
       }
-      sourceUpdates.add(
-        AutoRefreshSourceUpdate(
-          sourceId: source.id,
-          sourceTitle: source.title,
-          notificationEnabled: source.notificationEnabled,
-          newArticles: sourceNewArticles
-              .map(
-                (Article article) => AutoRefreshNewArticle(
-                  articleId: article.id,
-                  sourceId: article.sourceId,
-                  sourceTitle: source.title,
-                  title: article.title,
-                  publishedAt: article.publishedAt,
-                ),
-              )
-              .toList(growable: false),
-        ),
+      if (commit == null || commit.updatedSources.isEmpty) return null;
+      refreshedCount++;
+      onCommitted?.call(commit);
+      if (commit.newArticles.isEmpty) return null;
+      final source = commit.updatedSources.single;
+      return AutoRefreshSourceUpdate(
+        sourceId: source.id,
+        sourceTitle: source.title,
+        notificationEnabled: source.notificationEnabled,
+        newArticles: [
+          for (final article in commit.newArticles)
+            AutoRefreshNewArticle(
+              articleId: article.id,
+              sourceId: source.id,
+              sourceTitle: source.title,
+              title: article.title,
+              publishedAt: article.publishedAt,
+            ),
+        ],
       );
     }
 
+    final updates = await RssService.mapBounded(due, refresh);
     return AutoRefreshRunResult(
-      attemptedCount: attempts.length,
-      refreshedCount: merged.updatedSources.length,
-      sourceUpdates: List<AutoRefreshSourceUpdate>.unmodifiable(sourceUpdates),
+      attemptedCount: attemptedCount,
+      refreshedCount: refreshedCount,
+      sourceUpdates: List.unmodifiable(
+        updates.whereType<AutoRefreshSourceUpdate>(),
+      ),
     );
   }
-}
-
-class _FeedFetchResult {
-  const _FeedFetchResult({
-    required this.source,
-    required this.parsedResult,
-  });
-
-  final FeedSource source;
-  final ParsedFeedResult parsedResult;
 }

@@ -31,6 +31,8 @@
 
 - 添加、编辑、删除、重排订阅源；支持单独刷新及全部刷新。
 - 支持 RSS / Atom 解析、订阅源图标、发布时间和作者信息。
+- 支持网站 RSS / Atom 自动发现、OPML 选择性导入与导出；嵌套分组路径会保留在订阅数据中。
+- 刷新请求具备并发上限、超时、响应大小上限和条件请求缓存。
 - 处理常见字符编码、相对链接、懒加载图片，并将部分 iframe / 视频转换为可点击链接。
 - 按时间浏览全部文章或指定订阅源；支持未读筛选。
 - 本地全局搜索：匹配订阅名称、地址及文章标题、作者、摘要和已有正文，按相关性排序；桌面支持 `Ctrl + K` 聚焦搜索框。
@@ -49,7 +51,7 @@
 #### 自动刷新与通知
 
 - 支持全部关闭、按订阅源开启、全部开启三种刷新模式；全部开启时使用全局间隔，按源开启时使用独立间隔。
-- 提供 15 分钟至 7 天的预设间隔，默认间隔为 24 小时。
+- 提供 15 分钟至 7 天的预设间隔，新安装默认间隔为 3 小时（自动刷新仍需主动开启）。
 - 按订阅源配置通知，支持按来源汇总、逐篇通知及精简通知；点击通知可进入对应内容。
 - Android 使用 WorkManager 调度后台刷新，Windows 支持启用自动刷新后的托盘驻留，Linux 支持应用运行期间的定时刷新。
 
@@ -57,7 +59,7 @@
 
 #### 本地资料库与可选云服务
 
-- 本地 JSON 持久化：订阅、文章、阅读状态、设置及本地账户资料。
+- SQLite/Drift 保存订阅、文章、阅读状态及设置；本地账户资料仍使用文件。
 - 14 位身份码创建与登录、昵称、头像、退出登录，以及部分账户资料的离线补传。
 - 官方云服务与私有 WebDAV 服务；可选择官方身份 + 私有内容，或在高级模式下将身份与内容均存放于私有服务。
 - 手动上传 / 下载订阅、文章及相关阅读状态、头像；支持内容变更后的防抖自动上传及云端操作状态显示。
@@ -148,8 +150,7 @@ docs/                        # 构建与发布文档
 
 以下是尚未完成的能力或建议继续完善的方向，不代表已确定的发布日期：
 
-- OPML 导入 / 导出与订阅迁移。
-- 更完善的订阅发现、新手引导和内容管理。
+- 更完善的新手引导和内容管理。
 - 全文内容提取（当前阅读器主要展示订阅源提供的内容）。
 - 本地存储可靠性、历史文章管理和大规模资料库性能。
 - 云端双向增量同步、冲突处理及凭据安全存储。
@@ -173,6 +174,8 @@ Subscriptions, articles, reading states, and preferences are stored on the devic
 
 - Add, edit, remove, reorder, and refresh individual feeds or all feeds.
 - RSS / Atom parsing, source icons, publication dates, and authors.
+- Website RSS / Atom discovery, selective OPML import/export, and preservation of nested OPML group paths.
+- Bounded concurrent refreshes, request timeouts, response-size limits, and conditional request caching.
 - Common character encodings, relative links, lazy-loaded images, and clickable placeholders for some iframe / video embeds.
 - Chronological article lists, source-specific views, and unread filtering.
 - Local global search across source names and addresses, article titles, authors, summaries, and available body text, with relevance ranking. Press `Ctrl + K` to focus desktop search.
@@ -191,7 +194,7 @@ Subscriptions, articles, reading states, and preferences are stored on the devic
 #### Automatic refresh and notifications
 
 - All-off, per-source, and all-on refresh modes, with global intervals in all-on mode and individual intervals in per-source mode.
-- Preset refresh intervals from 15 minutes to 7 days, with a default interval of 24 hours.
+- Preset refresh intervals from 15 minutes to 7 days, with a 3-hour default on new installations (refresh remains opt-in).
 - Per-source notifications, source summaries, per-article notifications, and minimal notifications, with navigation to the corresponding content.
 - Android WorkManager background scheduling, Windows tray operation when automatic refresh is enabled, and Linux refresh while the app is running.
 
@@ -199,7 +202,7 @@ Actual background execution depends on OS scheduling, network access, notificati
 
 #### Local library and optional cloud services
 
-- Local JSON persistence for feeds, articles, reading states, settings, and account profiles.
+- SQLite/Drift persistence for feeds, articles, reading states, and settings; account profiles remain file-based.
 - 14-character identity codes, profile names, avatars, sign-out, and deferred synchronization of some account changes made offline.
 - Official cloud or private WebDAV; official identity with private content, or private identity and content in advanced mode.
 - Manual upload and download of feeds, articles with reading states, and avatars; debounced automatic content uploads and cloud operation status.
@@ -274,8 +277,7 @@ See the project tree in the Chinese section above. The app uses Flutter / Dart w
 
 These capabilities are not complete or are areas for further improvement; they do not imply a committed release date.
 
-- OPML import / export and subscription migration.
-- Improved feed discovery, onboarding, and content management.
+- Improved onboarding and content management.
 - Full-text extraction (the current reader primarily displays feed-provided content).
 - Local storage reliability, article retention, and performance with large libraries.
 - Bidirectional incremental cloud synchronization, conflict resolution, and secure credential storage.
