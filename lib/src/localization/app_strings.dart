@@ -718,6 +718,32 @@ class AppStrings {
         en: 'Add a subscription first, or loosen the current filters.',
       );
 
+  String addingRecommendedFeeds(int count) => _text(
+        zhCn: '正在订阅 $count 个推荐源...',
+        zhHant: '正在訂閱 $count 個推薦源...',
+        en: 'Subscribing to $count recommended feeds...',
+      );
+  String addedRecommendedFeeds(int count) => _text(
+        zhCn: '已成功订阅 $count 个推荐源',
+        zhHant: '已成功訂閱 $count 個推薦源',
+        en: 'Subscribed to $count recommended feeds',
+      );
+  String addedRecommendedFeedsPartial(int addedCount, int failedCount) => _text(
+        zhCn: '已订阅 $addedCount 个推荐源，另有 $failedCount 个暂时无法访问',
+        zhHant: '已訂閱 $addedCount 個推薦源，另有 $failedCount 個暫時無法存取',
+        en: 'Subscribed to $addedCount feeds ($failedCount could not be reached right now)',
+      );
+  String get addedRecommendedFeedsFailed => _text(
+        zhCn: '所选推荐源暂时无法访问，请检查网络或稍后重试。',
+        zhHant: '所選推薦源暫時無法存取，請檢查網路或稍後重試。',
+        en: 'Could not reach the selected feeds right now. Check your connection and try again.',
+      );
+  String get recommendedFeedsAlreadySubscribed => _text(
+        zhCn: '所选推荐源已在你的订阅列表中。',
+        zhHant: '所選推薦源已在你的訂閱列表中。',
+        en: 'Selected feeds are already in your subscriptions.',
+      );
+
   String starAction(bool value) => value
       ? _text(zhCn: '取消收藏', zhHant: '取消收藏', en: 'Remove Star')
       : _text(zhCn: '收藏', zhHant: '收藏', en: 'Star');

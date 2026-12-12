@@ -26,20 +26,39 @@ class OpmlService {
   static const int maxBytes = 5 * 1024 * 1024;
   static const int maxEntries = 10000;
 
-  static String normalizeUrl(String raw) {
-    final Uri? uri = Uri.tryParse(raw.trim());
+  static String existingUrlKey(String url) {
+    try {
+      return normalizeUrl(url, allowBareHost: true);
+    } on FormatException {
+      return url;
+    }
+  }
+
+  static String normalizeUrl(String raw, {bool allowBareHost = false}) {
+    var input = raw.trim();
+    if (allowBareHost) {
+      // A host with an explicit port can look like a URI scheme.
+      final hasScheme = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch(input);
+      final hasPort = RegExp(r'^[^:/?#]+:[0-9]+(?:[/?#]|$)').hasMatch(input);
+      if (!hasScheme || hasPort) input = 'https://$input';
+    }
+    final Uri? uri = Uri.tryParse(input);
     if (uri == null ||
         !<String>{'http', 'https'}.contains(uri.scheme.toLowerCase()) ||
         uri.host.isEmpty ||
+        uri.host.contains('%20') ||
         uri.userInfo.isNotEmpty) {
       throw const FormatException('Expected an HTTP or HTTPS feed URL.');
     }
-    return uri.replace(
-      scheme: uri.scheme.toLowerCase(),
-      host: uri.host.toLowerCase(),
-      path: uri.path.isEmpty ? '/' : uri.path,
-      fragment: '',
-    ).removeFragment().toString();
+    return uri
+        .replace(
+          scheme: uri.scheme.toLowerCase(),
+          host: uri.host.toLowerCase(),
+          path: uri.path.isEmpty ? '/' : uri.path,
+          fragment: '',
+        )
+        .removeFragment()
+        .toString();
   }
 
   List<OpmlEntry> parse(List<int> bytes) {

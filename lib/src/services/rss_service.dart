@@ -3,11 +3,16 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
+
+import '../models/feed_source.dart';
+import 'opml_service.dart';
 
 class ParsedArticleDraft {
   const ParsedArticleDraft({
@@ -42,6 +47,8 @@ class ParsedFeedResult {
     this.siteUrl,
     this.iconUrl,
     required this.articles,
+    this.validators,
+    this.notModified = false,
   });
 
   final String title;
@@ -49,6 +56,8 @@ class ParsedFeedResult {
   final String? siteUrl;
   final String? iconUrl;
   final List<ParsedArticleDraft> articles;
+  final FeedValidators? validators;
+  final bool notModified;
 }
 
 class FeedDiscoveryCandidate {
@@ -58,13 +67,36 @@ class FeedDiscoveryCandidate {
   final String title;
 }
 
-class _FeedCacheEntry {
-  const _FeedCacheEntry(this.result, this.uri, this.etag, this.lastModified);
+class FeedRetryException extends HttpException {
+  FeedRetryException(int status, Uri uri, this.retryAt)
+    : super('Feed HTTP $status', uri: uri);
+  final DateTime retryAt;
+}
 
-  final ParsedFeedResult result;
-  final Uri uri;
-  final String? etag;
-  final String? lastModified;
+class _TaskLimit {
+  _TaskLimit(this.limit);
+  final int limit;
+  final Queue<Completer<void>> _waiting = Queue<Completer<void>>();
+  int _active = 0;
+
+  Future<T> run<T>(Future<T> Function() task) async {
+    if (_active >= limit) {
+      final waiter = Completer<void>();
+      _waiting.add(waiter);
+      await waiter.future;
+    } else {
+      _active++;
+    }
+    try {
+      return await task();
+    } finally {
+      if (_waiting.isNotEmpty) {
+        _waiting.removeFirst().complete();
+      } else {
+        _active--;
+      }
+    }
+  }
 }
 
 class _FetchedResponse {
@@ -126,11 +158,10 @@ class RssService {
   static const Duration requestTimeout = Duration(seconds: 25);
   static const Duration readTimeout = Duration(seconds: 12);
   final http.Client Function() _clientFactory;
-  final Map<String, _FeedCacheEntry> _cache = <String, _FeedCacheEntry>{};
-  final Queue<Completer<void>> _waiting = Queue<Completer<void>>();
+  final Map<String, ParsedFeedResult> _cache = {};
+  final _requests = _TaskLimit(maxConcurrentRequests);
   final Set<http.Client> _activeClients = <http.Client>{};
   final Set<Socket> _activeSockets = <Socket>{};
-  int _activeRequests = 0;
   int _cancelGeneration = 0;
 
   /// Cancels requests in this service instance (not other Flutter engines).
@@ -152,23 +183,10 @@ class RssService {
 
   Future<T> _limited<T>(Future<T> Function(int generation) task) async {
     final int generation = _cancelGeneration;
-    if (_activeRequests >= maxConcurrentRequests) {
-      final Completer<void> waiter = Completer<void>();
-      _waiting.add(waiter);
-      await waiter.future;
-    } else {
-      _activeRequests++;
-    }
-    try {
+    return _requests.run(() {
       _checkCancelled(generation);
-      return await task(generation);
-    } finally {
-      if (_waiting.isNotEmpty) {
-        _waiting.removeFirst().complete();
-      } else {
-        _activeRequests--;
-      }
-    }
+      return task(generation);
+    });
   }
 
   /// Avoid starting one asynchronous network task per subscription at once.
@@ -291,61 +309,150 @@ class RssService {
     );
   }
 
-  Future<ParsedFeedResult> fetchFeed(String rawUrl) {
+  // Direct URL lookups can replay a cached body. Subscription checks always
+  // prefer the validators associated with the committed SQLite revision.
+  Future<ParsedFeedResult> fetchFeed(String rawUrl) async {
+    final key = _normalizeUri(rawUrl).toString();
+    final previous = _cache[key];
+    final result = await _requestFeed(key, previous?.validators);
+    if (result.notModified) return previous!;
+    _cache.remove(key);
+    if (result.validators?.hasConditions ?? false) {
+      _cache[key] = result;
+      if (_cache.length > 8) _cache.remove(_cache.keys.first);
+    }
+    return result;
+  }
+
+  Future<ParsedFeedResult> fetchSubscription(FeedSource source) =>
+      _requestFeed(source.url, source.sync.validators);
+
+  Future<ParsedFeedResult> _requestFeed(String url, FeedValidators? cached) {
     return _limited((generation) async {
-      final Uri uri = _normalizeUri(rawUrl);
-      final String key = uri.toString();
-      final _FeedCacheEntry? cached = _cache[key];
-      final _FetchedResponse response = await _fetchWithRetries(
-        uri, generation: generation, cached: cached,
+      final uri = _normalizeUri(url);
+      final response = await _fetchWithRetries(
+        uri,
+        generation: generation,
+        cached: cached,
       );
-      if (response.statusCode == 304 && cached != null) {
-        // Reuse the parsed representation, not a second XML parse. Returning
-        // articles also permits a previously skipped DB merge to retry safely.
-        return cached.result;
-      }
-      _requireSuccessfulResponse(response, uri);
-      final Uri resolved = response.resolvedUri ?? uri;
-      final ParsedFeedResult result = parseFeedBytes(
-        response.bodyBytes,
-        sourceUrl: resolved.toString(),
-        contentTypeHeader: response.headers[HttpHeaders.contentTypeHeader],
-      );
-      final String? etag = response.headers[HttpHeaders.etagHeader];
-      final String? modified = response.headers[HttpHeaders.lastModifiedHeader];
-      _cache.remove(key);
-      if (etag != null || modified != null) {
-        // Keep a bounded number of parsed responses per service instance.
-        _cache[key] = _FeedCacheEntry(result, resolved, etag, modified);
-        while (_cache.length > 8) {
-          _cache.remove(_cache.keys.first);
+      final resolved = response.resolvedUri ?? uri;
+      final unchanged = response.statusCode == 304;
+      if (unchanged) {
+        if (cached == null || !cached.hasConditions || cached.uri != resolved) {
+          throw HttpException('Unexpected HTTP 304', uri: resolved);
         }
+      } else {
+        _requireSuccessfulResponse(response, uri);
       }
-      return result;
+      final etag =
+          response.headers[HttpHeaders.etagHeader] ??
+          (unchanged ? cached?.etag : null);
+      final modified =
+          response.headers[HttpHeaders.lastModifiedHeader] ??
+          (unchanged ? cached?.lastModified : null);
+      final FeedValidators validators = (
+        uri: resolved,
+        etag: etag,
+        lastModified: modified,
+      );
+      if (unchanged) {
+        return ParsedFeedResult(
+          title: '',
+          url: resolved.toString(),
+          articles: const [],
+          validators: validators,
+          notModified: true,
+        );
+      }
+      final result = await _parseResponse(
+        response,
+        resolved,
+        generation,
+        _parseFeed,
+      );
+      return ParsedFeedResult(
+        title: result.title,
+        url: result.url,
+        siteUrl: result.siteUrl,
+        iconUrl: result.iconUrl,
+        articles: result.articles,
+        validators: validators,
+      );
     });
   }
 
   Future<List<FeedDiscoveryCandidate>> discoverFeeds(String rawUrl) {
     return _limited((generation) async {
-      final Uri uri = _normalizeUri(rawUrl);
-      final _FetchedResponse response =
-          await _fetchWithRetries(uri, generation: generation);
+      final uri = _normalizeUri(rawUrl);
+      final response = await _fetchWithRetries(uri, generation: generation);
       _requireSuccessfulResponse(response, uri);
-      final Uri resolved = response.resolvedUri ?? uri;
-      final String decoded = _decodeFeedPayload(
-        response.bodyBytes,
-        contentTypeHeader: response.headers[HttpHeaders.contentTypeHeader],
+      return _parseResponse(
+        response,
+        response.resolvedUri ?? uri,
+        generation,
+        _parseDiscovery,
       );
-      try {
-        final ParsedFeedResult feed = parseFeedXml(decoded, sourceUrl: resolved.toString());
-        return <FeedDiscoveryCandidate>[
-          FeedDiscoveryCandidate(url: resolved.toString(), title: feed.title),
-        ];
-      } on FormatException {
-        // Most websites are HTML rather than XML.
-      }
-      return discoverFromHtml(decoded, resolved);
     });
+  }
+
+  static const int _isolateThreshold = 128 * 1024;
+  static final _parsers = _TaskLimit(2);
+
+  Future<T> _parseResponse<T>(
+    _FetchedResponse response,
+    Uri resolved,
+    int generation,
+    T Function(List<int>, Uri, String?) parse,
+  ) async {
+    final bytes = response.bodyBytes;
+    final contentType = response.headers[HttpHeaders.contentTypeHeader];
+    if (bytes.length < _isolateThreshold) {
+      return parse(bytes, resolved, contentType);
+    }
+    final result = await _parsers.run(() {
+      _checkCancelled(generation);
+      return _parseInIsolate(parse, bytes, resolved, contentType);
+    });
+    _checkCancelled(generation);
+    return result;
+  }
+
+  // Keep the worker closure independent of sockets, HTTP clients and zones.
+  static Future<T> _parseInIsolate<T>(
+    T Function(List<int>, Uri, String?) parse,
+    List<int> bytes,
+    Uri uri,
+    String? contentType,
+  ) => Isolate.run(() => parse(bytes, uri, contentType));
+
+  static ParsedFeedResult _parseFeed(
+    List<int> bytes,
+    Uri uri,
+    String? contentType,
+  ) => RssService().parseFeedBytes(
+    bytes,
+    sourceUrl: uri.toString(),
+    contentTypeHeader: contentType,
+  );
+
+  static List<FeedDiscoveryCandidate> _parseDiscovery(
+    List<int> bytes,
+    Uri resolved,
+    String? contentType,
+  ) {
+    final parser = RssService();
+    final decoded = parser._decodeFeedPayload(
+      bytes,
+      contentTypeHeader: contentType,
+    );
+    try {
+      final feed = parser.parseFeedXml(decoded, sourceUrl: resolved.toString());
+      return [
+        FeedDiscoveryCandidate(url: resolved.toString(), title: feed.title),
+      ];
+    } on FormatException {
+      return parser.discoverFromHtml(decoded, resolved);
+    }
   }
 
   List<FeedDiscoveryCandidate> discoverFromHtml(String source, Uri page) {
@@ -401,18 +508,22 @@ class RssService {
   Future<_FetchedResponse> _fetchWithRetries(
     Uri uri, {
     required int generation,
-    _FeedCacheEntry? cached,
+    FeedValidators? cached,
   }) async {
     for (int attempt = 0; ; attempt++) {
       _checkCancelled(generation);
-      Duration delay = Duration(milliseconds: 400 * (1 << attempt) + Random().nextInt(250));
+      Duration delay = Duration(
+        milliseconds: 400 * (1 << attempt) + Random().nextInt(250),
+      );
       try {
         final _FetchedResponse result = await _fetchResponse(
-          uri, generation: generation, deadline: DateTime.now().add(requestTimeout),
+          uri,
+          generation: generation,
+          deadline: DateTime.now().add(requestTimeout),
           cached: cached,
         );
         _checkCancelled(generation);
-        if (attempt >= 2 || !<int>{408, 429, 500, 502, 503, 504}.contains(result.statusCode)) {
+        if (!<int>{408, 429, 500, 502, 503, 504}.contains(result.statusCode)) {
           return result;
         }
         final String? retryAfter = result.headers['retry-after'];
@@ -420,7 +531,7 @@ class RssService {
           final int? seconds = int.tryParse(retryAfter);
           Duration? requested;
           if (seconds != null && seconds >= 0) {
-            requested = Duration(seconds: seconds);
+            requested = Duration(seconds: min(seconds, 31536000));
           } else {
             try {
               requested = HttpDate.parse(retryAfter).difference(DateTime.now());
@@ -433,14 +544,19 @@ class RssService {
           if (requested != null) {
             // Do not retry earlier than the server requested; a long cooldown
             // is reported to the caller rather than holding a worker slot.
-            if (requested > const Duration(seconds: 15)) {
-              return result;
+            if (requested > const Duration(seconds: 15) || attempt >= 2) {
+              throw FeedRetryException(
+                result.statusCode,
+                uri,
+                DateTime.now().toUtc().add(requested),
+              );
             }
             if (requested > delay) {
               delay = requested;
             }
           }
         }
+        if (attempt >= 2) return result;
       } on Object catch (error) {
         _checkCancelled(generation);
         if (attempt >= 2 ||
@@ -450,7 +566,20 @@ class RssService {
           rethrow;
         }
       }
-      await Future<void>.delayed(delay);
+      final token = _cancellation;
+      final wait = Completer<void>();
+      void finish() {
+        if (!wait.isCompleted) wait.complete();
+      }
+
+      final timer = Timer(delay, finish);
+      token?.register(finish);
+      try {
+        await wait.future;
+      } finally {
+        timer.cancel();
+        token?.unregister(finish);
+      }
     }
   }
 
@@ -466,7 +595,7 @@ class RssService {
     Uri uri, {
     required int generation,
     required DateTime deadline,
-    _FeedCacheEntry? cached,
+    FeedValidators? cached,
     int redirectCount = 0,
   }) async {
     _checkCancelled(generation);
@@ -500,8 +629,11 @@ class RssService {
       final String? location = response.headers['location'];
       if (location != null && location.trim().isNotEmpty) {
         return _fetchResponse(
-          uri.resolve(location.trim()), generation: generation,
-          deadline: deadline, cached: cached, redirectCount: redirectCount + 1,
+          uri.resolve(location.trim()).removeFragment(),
+          generation: generation,
+          deadline: deadline,
+          cached: cached,
+          redirectCount: redirectCount + 1,
         );
       }
     }
@@ -528,15 +660,19 @@ class RssService {
         if ((response.contentLength ?? 0) > maxResponseBytes) {
           throw const FormatException('Feed response exceeds 8 MiB.');
         }
-        final List<int> bytes = <int>[];
-        await for (final List<int> chunk in response.stream.timeout(readTimeout)) {
+        final bytes = BytesBuilder(copy: false);
+        await for (final List<int> chunk in response.stream.timeout(
+          readTimeout,
+        )) {
           if (bytes.length + chunk.length > maxResponseBytes) {
             throw const FormatException('Feed response exceeds 8 MiB.');
           }
-          bytes.addAll(chunk);
+          bytes.add(chunk);
         }
         return _FetchedResponse(
-          statusCode: response.statusCode, headers: response.headers, bodyBytes: bytes,
+          statusCode: response.statusCode,
+          headers: response.headers,
+          bodyBytes: bytes.takeBytes(),
         );
       })().timeout(_remaining(deadline));
     } finally {
@@ -883,21 +1019,8 @@ class RssService {
     );
   }
 
-  Uri _normalizeUri(String rawUrl) {
-    final String trimmed = rawUrl.trim();
-    if (trimmed.isEmpty) {
-      throw const FormatException('订阅地址不能为空');
-    }
-    final String candidate =
-        trimmed.startsWith('http://') || trimmed.startsWith('https://')
-            ? trimmed
-            : 'https://$trimmed';
-    final Uri? uri = Uri.tryParse(candidate);
-    if (uri == null || !_isHttpUri(uri)) {
-      throw const FormatException('请输入有效的订阅地址');
-    }
-    return uri.removeFragment();
-  }
+  Uri _normalizeUri(String rawUrl) =>
+      Uri.parse(OpmlService.normalizeUrl(rawUrl, allowBareHost: true));
 
   // 设计意图：优先从 BOM、HTTP 头和 XML 声明恢复真实编码，
   // 避免订阅源没显式声明 charset 时被错误解码。
