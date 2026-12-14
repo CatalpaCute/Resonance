@@ -80,9 +80,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev
+        run: bash .github/scripts/install-linux-dependencies.sh
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -258,6 +256,31 @@ jobs:
           cd "$app_dir"
           flutter pub get
           flutter build apk --debug
+
+  desktop-app-build:
+    name: Resonance ${{ matrix.platform }} app build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: windows
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: bash .github/scripts/install-linux-dependencies.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.9"
+          cache: true
+      - run: flutter pub get
+      - run: dart run build_runner build
+      - name: Build actual desktop app
+        run: flutter build ${{ matrix.platform }} --release --obfuscate --split-debug-info=build/symbols/${{ matrix.platform }}
 
   android-app-build:
     name: Resonance Android app build
