@@ -19,6 +19,9 @@ import '../theme/app_theme.dart';
 import '../utils/global_search.dart';
 import 'desktop/window_actions.dart';
 import 'dialogs/keyboard_shortcuts_dialog.dart';
+import 'navigation/reader_back_policy.dart';
+import 'navigation/reader_navigation_policy.dart';
+import 'navigation/reader_shortcuts.dart';
 import 'shell/brand_mark.dart';
 import 'shell/compact_stat.dart';
 import 'shell/header_sidebar_toggle.dart';
@@ -191,7 +194,7 @@ class _ReaderHomeState extends State<ReaderHome> {
   void initState() {
     super.initState();
     _phonePageController = PageController(
-      initialPage: _phoneNavigationIndexFor(controller.currentRoute),
+      initialPage: phoneNavigationIndexFor(controller.currentRoute),
     );
     _mobileSearchController.addListener(_handleMobileSearchQueryChanged);
     controller.addListener(_handleControllerChanged);
@@ -238,105 +241,21 @@ class _ReaderHomeState extends State<ReaderHome> {
       return true;
     }
     if (_desktopSettingsOpen ||
-        _isTextInputFocused() ||
+        isTextInputFocused() ||
         ModalRoute.of(context)?.isCurrent != true) {
       return false;
     }
-    if (event.logicalKey == LogicalKeyboardKey.escape &&
-        _desktopReaderFocusMode) {
-      setState(() {
-        _desktopReaderFocusMode = false;
-      });
-      return true;
-    }
-    if (keyboard.isControlPressed ||
-        keyboard.isMetaPressed ||
-        keyboard.isAltPressed) {
-      return false;
-    }
-    if (event.character == '?' ||
-        (event.logicalKey == LogicalKeyboardKey.slash &&
-            keyboard.isShiftPressed)) {
-      _showKeyboardShortcutsDialog();
-      return true;
-    }
-    if (keyboard.isShiftPressed) {
-      return false;
-    }
-
-    final LogicalKeyboardKey key = event.logicalKey;
-    if (key == LogicalKeyboardKey.keyJ) {
-      return _selectAdjacentDesktopArticle(1);
-    }
-    if (key == LogicalKeyboardKey.keyK) {
-      return _selectAdjacentDesktopArticle(-1);
-    }
-    if (key == LogicalKeyboardKey.keyR) {
-      unawaited(controller.refreshAllFeeds());
-      return true;
-    }
-    final Article? selected = controller.selectedArticle;
-    if (selected == null) {
-      return false;
-    }
-    if (key == LogicalKeyboardKey.keyM) {
-      unawaited(controller.toggleReadState(selected));
-      return true;
-    }
-    if (key == LogicalKeyboardKey.keyS) {
-      unawaited(controller.toggleStarred(selected));
-      return true;
-    }
-    if (key == LogicalKeyboardKey.keyB) {
-      unawaited(controller.toggleSavedForLater(selected));
-      return true;
-    }
-    if (key == LogicalKeyboardKey.keyF) {
-      setState(() {
-        _desktopReaderFocusMode = !_desktopReaderFocusMode;
-      });
-      return true;
-    }
-    if (key == LogicalKeyboardKey.keyE) {
-      unawaited(controller.toggleFullTextForArticle(selected));
-      return true;
-    }
-    return false;
-  }
-
-  bool _isTextInputFocused() {
-    final BuildContext? focusContext =
-        FocusManager.instance.primaryFocus?.context;
-    if (focusContext == null) {
-      return false;
-    }
-    return focusContext.widget is EditableText ||
-        focusContext.findAncestorWidgetOfExactType<EditableText>() != null;
-  }
-
-  bool _selectAdjacentDesktopArticle(int delta) {
-    final List<Article> articles = controller.visibleArticles;
-    if (articles.isEmpty) {
-      return false;
-    }
-    final String? currentId = controller.selectedArticleId;
-    final int currentIndex = currentId == null
-        ? -1
-        : articles.indexWhere((Article item) => item.id == currentId);
-    final int nextIndex = currentIndex < 0
-        ? (delta > 0 ? 0 : articles.length - 1)
-        : (currentIndex + delta).clamp(0, articles.length - 1);
-    if (nextIndex == currentIndex) {
-      return false;
-    }
-    final bool openInReaderRoute =
-        controller.settings.desktopWorkspaceMode ==
-            DesktopWorkspaceMode.focusedReader;
-    controller.selectArticle(
-      articles[nextIndex],
-      openInReaderRoute: openInReaderRoute,
+    return handleReaderShortcut(
+      event,
+      controller: controller,
+      focusMode: _desktopReaderFocusMode,
+      toggleFocusMode: _toggleReaderFocus,
+      showShortcuts: _showKeyboardShortcutsDialog,
     );
-    return true;
+  }
+
+  void _toggleReaderFocus() {
+    setState(() => _desktopReaderFocusMode = !_desktopReaderFocusMode);
   }
 
   void _showKeyboardShortcutsDialog() {
@@ -494,7 +413,7 @@ class _ReaderHomeState extends State<ReaderHome> {
   }
 
   void _handlePhonePageChanged(int index) {
-    final AppRouteId route = _phoneNavigationRouteForIndex(index);
+    final AppRouteId route = phoneNavigationRouteForIndex(index);
     if (route != AppRouteId.settings && _settingsSubPageTitle != null) {
       setState(() {
         _settingsSubPageTitle = null;
@@ -514,7 +433,7 @@ class _ReaderHomeState extends State<ReaderHome> {
   }
 
   void _syncPhonePageWithRoute() {
-    final int targetIndex = _phoneNavigationIndexFor(controller.currentRoute);
+    final int targetIndex = phoneNavigationIndexFor(controller.currentRoute);
     if (!_phonePageController.hasClients) {
       return;
     }
@@ -559,7 +478,11 @@ class _ReaderHomeState extends State<ReaderHome> {
             final bool useRail =
                 compact && !usePhoneBottomNavigation && !useDrawer;
             final bool showPhoneBottomNavigation =
-                _showPhoneBottomNavigation(usePhoneBottomNavigation);
+                shouldShowPhoneBottomNavigation(
+                  phoneLayout: usePhoneBottomNavigation,
+                  route: controller.currentRoute,
+                  readerOpen: controller.compactReaderOpen,
+                );
             final double topInset = _useWindowsWindowChrome
                 ? 0
                 : MediaQuery.viewPaddingOf(context).top;
@@ -578,7 +501,9 @@ class _ReaderHomeState extends State<ReaderHome> {
               ),
             );
             final bool interceptCompactBack =
-                _shouldInterceptCompactAndroidBack(compact);
+                compact && !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.android &&
+                _compactBackAction() != ReaderBackAction.system;
 
             return PopScope(
               canPop: !interceptCompactBack,
@@ -617,7 +542,7 @@ class _ReaderHomeState extends State<ReaderHome> {
                         drawer: useDrawer ? mobileDrawer : null,
                         bottomNavigationBar: showPhoneBottomNavigation
                             ? PhoneNavigationBar(
-                                selectedIndex: _phoneNavigationIndexFor(
+                                selectedIndex: phoneNavigationIndexFor(
                                   controller.currentRoute,
                                 ),
                                 onDestinationSelected:
@@ -684,13 +609,7 @@ class _ReaderHomeState extends State<ReaderHome> {
                                     onMenuPressed: () =>
                                         _scaffoldKey.currentState?.openDrawer(),
                                     settingsSubPageTitle: _settingsSubPageTitle,
-                                    onSettingsBack: () {
-                                      setState(() {
-                                        _settingsSubPageTitle = null;
-                                      });
-                                      _settingsKey.currentState
-                                          ?.popToCategoryList();
-                                    },
+                                    onSettingsBack: _showSettingsCategories,
                                   ),
                                   Expanded(
                                     child: Row(
@@ -1006,43 +925,6 @@ class _ReaderHomeState extends State<ReaderHome> {
 
   bool _usePhoneBottomNavigation(BoxConstraints constraints) {
     return _isNativeMobilePlatform && constraints.maxWidth < 600;
-  }
-
-  bool _showPhoneBottomNavigation(bool usePhoneBottomNavigation) {
-    return usePhoneBottomNavigation &&
-        !(controller.currentRoute == AppRouteId.readerDetail &&
-            controller.compactReaderOpen);
-  }
-
-  AppRouteId _phoneNavigationRouteForIndex(int index) {
-    switch (index) {
-      case 0:
-        return AppRouteId.allArticles;
-      case 1:
-        return AppRouteId.bookmarks;
-      case 2:
-        return AppRouteId.discoverAddSource;
-      case 3:
-        return AppRouteId.settings;
-      default:
-        return AppRouteId.allArticles;
-    }
-  }
-
-  int _phoneNavigationIndexFor(AppRouteId route) {
-    switch (route) {
-      case AppRouteId.bookmarks:
-        return 1;
-      case AppRouteId.discoverAddSource:
-        return 2;
-      case AppRouteId.settings:
-        return 3;
-      case AppRouteId.allArticles:
-      case AppRouteId.sources:
-      case AppRouteId.sourceDetail:
-      case AppRouteId.readerDetail:
-        return 0;
-    }
   }
 
   bool get _canUseMobileSearch {
@@ -1608,85 +1490,44 @@ class _ReaderHomeState extends State<ReaderHome> {
     );
   }
 
-  bool _shouldInterceptCompactAndroidBack(bool compact) {
-    if (!compact || kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      return false;
-    }
-
-    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
-      return true;
-    }
-    if (_mobileSearchActive &&
-        (controller.currentRoute == AppRouteId.allArticles ||
-            controller.currentRoute == AppRouteId.bookmarks)) {
-      return true;
-    }
-    if (controller.currentRoute == AppRouteId.allArticles &&
-        _compactFilterExpanded) {
-      return true;
-    }
-    if (controller.currentRoute == AppRouteId.readerDetail &&
-        controller.compactReaderOpen) {
-      return true;
-    }
-    if (controller.currentRoute != AppRouteId.allArticles) {
-      return true;
-    }
-    if (controller.activeSourceId != null || controller.showOnlyUnread) {
-      return true;
-    }
-    return false;
-  }
+  ReaderBackAction _compactBackAction() => resolveReaderBack(
+    route: controller.currentRoute,
+    drawerOpen: _scaffoldKey.currentState?.isDrawerOpen ?? false,
+    searchActive: _mobileSearchActive,
+    filterExpanded: _compactFilterExpanded,
+    readerOpen: controller.compactReaderOpen,
+    settingsSubPage: _settingsSubPageTitle != null,
+    sourceSelected: controller.activeSourceId != null,
+    unreadOnly: controller.showOnlyUnread,
+  );
 
   Future<void> _handleCompactBack() async {
-    if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
-      Navigator.of(context).pop();
-      return;
+    // Re-evaluate when invoked because drawer and focus can change between frames.
+    switch (_compactBackAction()) {
+      case ReaderBackAction.closeDrawer:
+        Navigator.of(context).pop();
+      case ReaderBackAction.closeSearch:
+        _closeMobileSearch();
+      case ReaderBackAction.collapseFilter:
+        setState(() => _compactFilterExpanded = false);
+      case ReaderBackAction.closeReader:
+        controller.closeCompactReader();
+      case ReaderBackAction.settingsCategories:
+        _showSettingsCategories();
+      case ReaderBackAction.home:
+        controller.setCurrentRoute(AppRouteId.allArticles);
+      case ReaderBackAction.clearSource:
+        controller.clearSourceFilter();
+      case ReaderBackAction.clearUnread:
+        await controller.setShowOnlyUnread(false);
+      case ReaderBackAction.system:
+        return;
     }
+  }
 
-    if (_mobileSearchActive &&
-        (controller.currentRoute == AppRouteId.allArticles ||
-            controller.currentRoute == AppRouteId.bookmarks)) {
-      _closeMobileSearch();
-      return;
-    }
-
-    if (controller.currentRoute == AppRouteId.allArticles &&
-        _compactFilterExpanded) {
-      setState(() {
-        _compactFilterExpanded = false;
-      });
-      return;
-    }
-
-    if (controller.currentRoute == AppRouteId.readerDetail &&
-        controller.compactReaderOpen) {
-      controller.closeCompactReader();
-      return;
-    }
-
-    if (controller.currentRoute == AppRouteId.settings &&
-        _settingsSubPageTitle != null) {
-      setState(() {
-        _settingsSubPageTitle = null;
-      });
-      _settingsKey.currentState?.popToCategoryList();
-      return;
-    }
-
-    if (controller.currentRoute != AppRouteId.allArticles) {
-      controller.setCurrentRoute(AppRouteId.allArticles);
-      return;
-    }
-
-    if (controller.activeSourceId != null) {
-      controller.clearSourceFilter();
-      return;
-    }
-
-    if (controller.showOnlyUnread) {
-      await controller.setShowOnlyUnread(false);
-    }
+  void _showSettingsCategories() {
+    setState(() => _settingsSubPageTitle = null);
+    _settingsKey.currentState?.popToCategoryList();
   }
 
   void _handleControllerChanged() {
