@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsstool/src/localization/app_language.dart';
 import 'package:rsstool/src/models/app_route.dart';
@@ -15,6 +16,7 @@ import 'package:rsstool/src/services/json_store.dart';
 import 'package:rsstool/src/services/rss_service.dart';
 import 'package:rsstool/src/state/reader_controller.dart';
 import 'package:rsstool/src/ui/reader_app.dart';
+import 'package:rsstool/src/ui/widgets/article_list_panel.dart';
 
 import 'test_support/fake_official_cloud_service.dart';
 
@@ -253,6 +255,176 @@ void main() {
         appLocaleZhCn,
       );
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  Future<ReaderController> mountShell(WidgetTester tester, double width) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = Size(width, 900);
+    addTearDown(tester.view.reset);
+    final controller = _create(_Store(40));
+    await controller.initialize();
+    await tester.pumpWidget(ReaderApp(controller: controller));
+    await tester.pumpAndSettle();
+    return controller;
+  }
+
+  testWidgets('resizing switches navigation at the shell breakpoints', (
+    tester,
+  ) async {
+    final controller = await mountShell(tester, 390);
+    await controller.setDesktopSidebarCollapsed(true);
+    await controller.setDesktopWorkspaceMode(
+      DesktopWorkspaceMode.focusedReader,
+    );
+    await controller.selectArticle(
+      controller.articles.first,
+      openInReaderRoute: false,
+    );
+    final selected = controller.selectedArticleId;
+    for (final width in [390, 599, 600, 719, 720, 800, 979, 980, 1360, 390]) {
+      tester.view.physicalSize = Size(width.toDouble(), 900);
+      await tester.pumpAndSettle();
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
+      expect(
+        scaffold.bottomNavigationBar != null,
+        width < 600,
+        reason: 'width $width',
+      );
+      expect(
+        scaffold.drawer != null,
+        width >= 600 && width < 720,
+        reason: 'width $width',
+      );
+      expect(
+        tester
+            .widget<ArticleListPanel>(find.byType(ArticleListPanel).first)
+            .compact,
+        width < 980,
+      );
+      expect(controller.selectedArticleId, selected);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('phone destinations and Android back synchronize the page', (
+    tester,
+  ) async {
+    final controller = await mountShell(tester, 390);
+    for (final (index, route) in [
+      (1, AppRouteId.bookmarks),
+      (2, AppRouteId.discoverAddSource),
+      (3, AppRouteId.settings),
+    ]) {
+      await tester.tap(find.byType(NavigationDestination).at(index));
+      await tester.pumpAndSettle();
+      expect(controller.currentRoute, route);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        index,
+      );
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(controller.currentRoute, AppRouteId.allArticles);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'compact reader preserves list offset and back clears filters in order',
+    (tester) async {
+      final controller = await mountShell(tester, 800);
+      controller.selectSource(_feed);
+      await controller.setShowOnlyUnread(true);
+      await tester.pumpAndSettle();
+      final scroll = tester
+          .widget<ArticleListPanel>(find.byType(ArticleListPanel))
+          .scrollController!;
+      scroll.jumpTo(180);
+      await tester.pumpAndSettle();
+      await controller.selectArticle(
+        controller.articles.first,
+        openInReaderRoute: true,
+      );
+      await tester.pumpAndSettle();
+      expect(controller.compactReaderOpen, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.compactReaderOpen, isFalse);
+      expect(scroll.offset, 180);
+      expect(controller.activeSourceId, _feed.id);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.activeSourceId, isNull);
+      expect(controller.showOnlyUnread, isTrue);
+      expect(scroll.offset, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.showOnlyUnread, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('desktop list divider tracks drag and focus mode', (
+    tester,
+  ) async {
+    final controller = await mountShell(tester, 1600);
+    await controller.selectArticle(
+      controller.articles.first,
+      openInReaderRoute: false,
+    );
+    await tester.pumpAndSettle();
+    final divider = find.byWidgetPredicate(
+      (widget) =>
+          widget is MouseRegion &&
+          widget.cursor == SystemMouseCursors.resizeColumn,
+    );
+    final width = controller.articleListPaneWidth;
+    await tester.drag(divider, const Offset(56, 0));
+    await tester.pumpAndSettle();
+    expect(controller.articleListPaneWidth, greaterThan(width));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(divider, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(divider, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'desktop shortcuts respect search focus and controller replacement',
+    (tester) async {
+      final original = await mountShell(tester, 1360);
+      final controller = _create(_Store(5));
+      await controller.initialize();
+      await tester.pumpWidget(ReaderApp(controller: controller));
+      await tester.pumpAndSettle();
+      final originalId = original.selectedArticleId;
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pumpAndSettle();
+      final selected = controller.selectedArticleId;
+      expect(selected, isNotNull);
+      expect(original.selectedArticleId, originalId);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pumpAndSettle();
+      expect(controller.selectedArticleId, selected);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      expect(controller.selectedArticleId, selected);
     },
   );
 
