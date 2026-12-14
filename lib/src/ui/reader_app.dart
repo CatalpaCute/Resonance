@@ -63,7 +63,7 @@ class _ReaderAppState extends State<ReaderApp> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: controller,
+      animation: controller.appChanges,
       builder: (BuildContext context, _) {
         return DynamicColorBuilder(
           builder: (
@@ -1053,7 +1053,7 @@ class _ReaderHomeState extends State<ReaderHome> {
       case AppRouteId.sources:
       case AppRouteId.sourceDetail:
       case AppRouteId.bookmarks:
-        return controller.articlesForRoute(route);
+        return controller.visibleArticlesForRoute(route);
       case AppRouteId.readerDetail:
       case AppRouteId.discoverAddSource:
       case AppRouteId.settings:
@@ -1485,7 +1485,7 @@ class _ReaderHomeState extends State<ReaderHome> {
         mobileRestyled: mobileRestyled,
         scrollController: _compactHomeListController,
         routeOverride: AppRouteId.allArticles,
-        articlesOverride: controller.articlesForRoute(AppRouteId.allArticles),
+        articlesOverride: controller.visibleArticlesForRoute(AppRouteId.allArticles),
         routeTitleOverride: context.strings.routeTitle(AppRouteId.allArticles),
         topContent: CompactSourceFilterHeader(
           controller: controller,
@@ -1521,7 +1521,7 @@ class _ReaderHomeState extends State<ReaderHome> {
       compact: true,
       mobileRestyled: mobileRestyled,
       routeOverride: AppRouteId.bookmarks,
-      articlesOverride: controller.articlesForRoute(AppRouteId.bookmarks),
+      articlesOverride: controller.visibleArticlesForRoute(AppRouteId.bookmarks),
       routeTitleOverride: context.strings.routeTitle(
         AppRouteId.bookmarks,
         bookmarkFilter: controller.bookmarkFilter,

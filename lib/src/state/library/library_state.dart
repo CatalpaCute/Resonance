@@ -20,22 +20,19 @@ typedef ArticleFilter = ({
 
 /// The single in-memory projection of the persisted library.
 class LibraryState {
-  List<FeedSource> _feeds = <FeedSource>[];
-  List<Article> _articles = <Article>[];
-  List<FeedSource> _readonlyFeeds = const <FeedSource>[];
-  List<Article> _readonlyArticles = const <Article>[];
-  Map<String, FeedSource> _feedsById = <String, FeedSource>{};
-  Map<String, Article> _articlesById = <String, Article>{};
-  Map<String, _SourceStats> _sourceStatsById = <String, _SourceStats>{};
+  List<FeedSource> _feeds = const [];
+  List<Article> _articles = [];
+  List<Article>? _articleSnapshot;
+  final _feedsById = <String, FeedSource>{};
+  final _positions = <String, int>{};
+  final _sourceStatsById = <String, _SourceStats>{};
+  final _queries = <AppRouteId, _RouteArticles>{};
   int _totalUnreadCount = 0;
-  int _feedsVersion = 0;
-  int _articlesVersion = 0;
-  String? _visibleArticlesCacheKey;
-  List<Article> _visibleArticlesCache = const <Article>[];
   Map<String, ArchivedSourceMeta> _archivedSources =
       <String, ArchivedSourceMeta>{};
-  List<FeedSource> get feeds => _readonlyFeeds;
-  List<Article> get articles => _readonlyArticles;
+  List<FeedSource> get feeds => _feeds;
+  List<Article> get articles =>
+      _articleSnapshot ??= List.unmodifiable(_articles);
   int get totalUnreadCount => _totalUnreadCount;
 
   void setArchivedSources(Map<String, ArchivedSourceMeta> sources) {
@@ -46,84 +43,79 @@ class LibraryState {
     Map<String, FeedSource> sources,
     Map<String, Article> changes,
   ) {
-    _feeds = [for (final feed in _feeds) sources[feed.id] ?? feed];
-    if (changes.isEmpty) {
-      _rebuildFeedIndex();
-      return;
-    }
-    final byId = {..._articlesById, ...changes};
-    setArticles(
+    setFeeds([for (final feed in _feeds) sources[feed.id] ?? feed]);
+    if (changes.isEmpty) return;
+    final byId = {
+      for (final article in _articles) article.id: article,
+      ...changes,
+    };
+    _indexArticles(
       byId.values.toList()
         ..sort((a, b) => b.publishedAt.compareTo(a.publishedAt)),
     );
   }
 
+  /// A flag transaction returns the entire latest row. A background refresh
+  /// may have changed the source, timestamp or content at the same time.
   void applyArticle(Article updated) {
-    setArticles([
-      for (final item in _articles) item.id == updated.id ? updated : item,
-    ]);
+    final index = _positions[updated.id];
+    if (index == null) return;
+    final previous = _articles[index];
+    _articles[index] = updated;
+    _articleSnapshot = null;
+    if (previous.sourceId != updated.sourceId ||
+        previous.isRead != updated.isRead) {
+      _count(previous, -1);
+      _count(updated, 1);
+    }
+    _queries.removeWhere((_, query) {
+      final included = _matches(updated, query.filter);
+      if (included != _matches(previous, query.filter)) return true;
+      if (!included) return false;
+      if (previous.publishedAt != updated.publishedAt) return true;
+      query.snapshot = null;
+      return false;
+    });
   }
 
+  // Bound memory to the last filter of each route. Preserve the order across
+  // flag edits and materialize an immutable snapshot only when requested.
   List<Article> visibleArticles(ArticleFilter filter) {
-    final String cacheKey = _visibleArticlesCacheSignature(filter);
-    if (_visibleArticlesCacheKey == cacheKey) {
-      return _visibleArticlesCache;
+    var query = _queries[filter.route];
+    if (query == null || query.filter != filter) {
+      final indices = [
+        for (var i = 0; i < _articles.length; i++)
+          if (_matches(_articles[i], filter)) i,
+      ];
+      indices.sort(
+        (a, b) => _articles[b].publishedAt.compareTo(_articles[a].publishedAt),
+      );
+      query = _RouteArticles(filter, indices);
+      _queries[filter.route] = query;
     }
-
-    final List<Article> sorted = articlesForRoute(filter);
-    _visibleArticlesCacheKey = cacheKey;
-    _visibleArticlesCache = List<Article>.unmodifiable(sorted);
-    return _visibleArticlesCache;
+    return query.snapshot ??= List<Article>.unmodifiable(
+      query.indices.map((i) => _articles[i]),
+    );
   }
 
-  List<Article> articlesForRoute(ArticleFilter filter) {
-    Iterable<Article> items = _articles;
-
-    switch (filter.route) {
-      case AppRouteId.allArticles:
-      case AppRouteId.sources:
-      case AppRouteId.sourceDetail:
-        items = items.where((Article article) {
-          final FeedSource? feed = _feedsById[article.sourceId];
-          if (feed != null && !feed.enabled) {
-            return false;
-          }
-          if (filter.source == null) {
-            return true;
-          }
-          return article.sourceId == filter.source;
-        });
-        break;
-      case AppRouteId.bookmarks:
-        items = items.where((Article article) {
-          if (filter.bookmark == BookmarkFilter.starred) {
-            return article.starred;
-          }
-          return article.savedForLater;
-        });
-        if (filter.source != null) {
-          items = items.where(
-            (Article article) => article.sourceId == filter.source,
-          );
-        }
-        break;
-      case AppRouteId.readerDetail:
-        items = filter.selection == null
-            ? const <Article>[]
-            : items.where((Article article) => article.id == filter.selection);
-        break;
-      case AppRouteId.discoverAddSource:
-      case AppRouteId.settings:
-        items = const <Article>[];
-        break;
+  bool _matches(Article article, ArticleFilter filter) {
+    if (filter.unread && article.isRead) return false;
+    if (filter.route == AppRouteId.readerDetail) {
+      return article.id == filter.selection;
     }
-
-    if (filter.unread) {
-      items = items.where((Article article) => !article.isRead);
+    if (filter.source != null && article.sourceId != filter.source) {
+      return false;
     }
-
-    return items.toList()
-      ..sort((Article a, Article b) => b.publishedAt.compareTo(a.publishedAt));
+    return switch (filter.route) {
+      AppRouteId.allArticles ||
+      AppRouteId.sources ||
+      AppRouteId.sourceDetail => _feedsById[article.sourceId]?.enabled ?? true,
+      AppRouteId.bookmarks =>
+        filter.bookmark == BookmarkFilter.starred
+            ? article.starred
+            : article.savedForLater,
+      _ => false,
+    };
   }
 
   bool bookmarkFilterHasSource(BookmarkFilter filter, String sourceId) {
@@ -194,75 +186,60 @@ class LibraryState {
     return feedForId(sourceId)?.lastFetchedAt;
   }
 
-  // Keep read-heavy indexes in sync at mutation boundaries so UI getters stay cheap.
+  void load(List<FeedSource> feeds, List<Article> articles) {
+    setFeeds(feeds);
+    _indexArticles(List.of(articles, growable: false));
+  }
+
   void setFeeds(List<FeedSource> feeds) {
-    _feeds = feeds;
-    _feedsVersion += 1;
-    _rebuildDerivedState();
+    if (feeds.length != _feeds.length ||
+        feeds.any((feed) => _feedsById[feed.id]?.enabled != feed.enabled)) {
+      _queries.clear();
+    }
+    _feeds = List.unmodifiable(feeds);
+    _feedsById.clear();
+    for (final feed in feeds) {
+      _feedsById[feed.id] = feed;
+    }
   }
 
-  void setArticles(List<Article> articles) {
+  void _indexArticles(List<Article> articles) {
     _articles = articles;
-    _articlesVersion += 1;
-    _rebuildDerivedState();
-  }
-
-  void _rebuildFeedIndex() {
-    _readonlyFeeds = List<FeedSource>.unmodifiable(_feeds);
-    _feedsById = Map<String, FeedSource>.unmodifiable(<String, FeedSource>{
-      for (final FeedSource source in _feeds) source.id: source,
-    });
-  }
-
-  void _rebuildDerivedState() {
-    _rebuildFeedIndex();
-    _readonlyArticles = List<Article>.unmodifiable(_articles);
-    _articlesById = Map<String, Article>.unmodifiable(<String, Article>{
-      for (final Article article in _articles) article.id: article,
-    });
-
-    final Map<String, _SourceStats> stats = <String, _SourceStats>{
-      for (final FeedSource source in _feeds)
-        source.id: const _SourceStats(articleCount: 0, unreadCount: 0),
-    };
-    int totalUnreadCount = 0;
-    for (final Article article in _articles) {
-      final _SourceStats previous =
-          stats[article.sourceId] ??
-          const _SourceStats(articleCount: 0, unreadCount: 0);
-      final int nextUnreadCount =
-          previous.unreadCount + (article.isRead ? 0 : 1);
-      stats[article.sourceId] = _SourceStats(
-        articleCount: previous.articleCount + 1,
-        unreadCount: nextUnreadCount,
-      );
-      if (!article.isRead) {
-        totalUnreadCount += 1;
-      }
+    _articleSnapshot = null;
+    _queries.clear();
+    _positions.clear();
+    _sourceStatsById.clear();
+    _totalUnreadCount = 0;
+    for (var index = 0; index < articles.length; index++) {
+      final article = articles[index];
+      _positions[article.id] = index;
+      _count(article, 1);
     }
-    _sourceStatsById = Map<String, _SourceStats>.unmodifiable(stats);
-    _totalUnreadCount = totalUnreadCount;
-    _visibleArticlesCacheKey = null;
-    _visibleArticlesCache = const <Article>[];
   }
 
-  String _visibleArticlesCacheSignature(ArticleFilter filter) {
-    return '${filter.route.name}|${filter.bookmark.name}|'
-        '${filter.source ?? ''}|${filter.selection ?? ''}|'
-        '${filter.unread}|$_feedsVersion|$_articlesVersion';
+  void _count(Article article, int delta) {
+    final stats =
+        _sourceStatsById[article.sourceId] ??
+        const _SourceStats(articleCount: 0, unreadCount: 0);
+    final unread = article.isRead ? 0 : delta;
+    _totalUnreadCount += unread;
+    _sourceStatsById[article.sourceId] = _SourceStats(
+      articleCount: stats.articleCount + delta,
+      unreadCount: stats.unreadCount + unread,
+    );
   }
 
-  FeedSource? feedForId(String? id) {
-    if (id == null) {
-      return null;
-    }
-    return _feedsById[id];
-  }
+  FeedSource? feedForId(String? id) => _feedsById[id];
 
   Article? articleForId(String? id) {
-    if (id == null) {
-      return null;
-    }
-    return _articlesById[id];
+    final index = _positions[id];
+    return index == null ? null : _articles[index];
   }
+}
+
+class _RouteArticles {
+  _RouteArticles(this.filter, this.indices);
+  final ArticleFilter filter;
+  final List<int> indices;
+  List<Article>? snapshot;
 }

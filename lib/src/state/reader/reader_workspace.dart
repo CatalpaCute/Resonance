@@ -45,9 +45,11 @@ class ReaderWorkspace {
 
   ArticleFilter filterFor(AppRouteId route) => (
     route: route,
-    bookmark: _bookmarkFilter,
+    bookmark: route == AppRouteId.bookmarks
+        ? _bookmarkFilter
+        : BookmarkFilter.starred,
     source: _activeSourceId,
-    selection: _selectedArticleId,
+    selection: route == AppRouteId.readerDetail ? _selectedArticleId : null,
     unread: _showOnlyUnread,
   );
   void start(AppRouteId route) {
