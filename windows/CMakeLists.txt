@@ -57,9 +57,12 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
-# Use standard C++20 coroutines in the notification plugin's WinRT headers.
+# The notification plugin 1.0.3 relies on C++17 ATL conversions. Allow its
+# WinRT headers to use experimental coroutines until the plugin migrates.
 if(MSVC AND TARGET flutter_local_notifications_windows)
-  target_compile_features(flutter_local_notifications_windows PRIVATE cxx_std_20)
+  target_compile_definitions(flutter_local_notifications_windows PRIVATE
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+  )
 endif()
 
 
