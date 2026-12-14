@@ -13,6 +13,13 @@ class CompactMultiPaneWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => _buildPanes(),
+    );
+  }
+
+  Widget _buildPanes() {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         const double leftPaneWidth = 248;

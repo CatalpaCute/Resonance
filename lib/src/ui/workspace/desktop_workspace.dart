@@ -67,29 +67,32 @@ class _DesktopWorkspaceState extends State<DesktopWorkspace> {
             ),
           ),
         ),
-        ClipRect(
-          child: AnimatedContainer(
-            duration: _resizingListPane ? Duration.zero : kFluidMotionDuration,
+        ListenableBuilder(
+          listenable: controller,
+          child: AnimatedOpacity(
+            opacity: focusMode ? 0 : 1,
+            duration: kFluidMotionFastDuration,
             curve: kFluidMotionCurve,
-            width: focusMode ? 0 : controller.articleListPaneWidth,
-            child: OverflowBox(
-              alignment: Alignment.topLeft,
-              minWidth: controller.articleListPaneWidth,
-              maxWidth: controller.articleListPaneWidth,
-              child: AnimatedOpacity(
-                opacity: focusMode ? 0 : 1,
-                duration: kFluidMotionFastDuration,
-                curve: kFluidMotionCurve,
-                child: IgnorePointer(
-                  ignoring: focusMode,
-                  child: WorkspacePane(
-                    showTrailingDivider: true,
-                    child: ArticleListPanel(
-                      controller: controller,
-                      compact: false,
-                    ),
-                  ),
-                ),
+            child: IgnorePointer(
+              ignoring: focusMode,
+              child: WorkspacePane(
+                showTrailingDivider: true,
+                child: ArticleListPanel(controller: controller, compact: false),
+              ),
+            ),
+          ),
+          builder: (context, child) => ClipRect(
+            child: AnimatedContainer(
+              duration: _resizingListPane
+                  ? Duration.zero
+                  : kFluidMotionDuration,
+              curve: kFluidMotionCurve,
+              width: focusMode ? 0 : controller.articleListPaneWidth,
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                minWidth: controller.articleListPaneWidth,
+                maxWidth: controller.articleListPaneWidth,
+                child: child,
               ),
             ),
           ),
