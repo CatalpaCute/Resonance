@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/isolate.dart' show DriftRemoteException;
+import 'package:drift/native.dart' show SqliteException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -255,6 +257,84 @@ void main() {
       expect(result.refreshedCount, 1);
     },
   );
+
+  test(
+    'an initially busy import rechecks URLs after the writer commits',
+    () async {
+      final path = '${directory.path}/contention.sqlite';
+      final writer = LibraryDatabase.openAt(path);
+      final importer = LibraryDatabase.openAt(path);
+      addTearDown(writer.close);
+      addTearDown(importer.close);
+      await writer.loadFeeds();
+      await importer.customStatement('PRAGMA busy_timeout = 0');
+      late Future<void> check;
+      await writer.transaction(() async {
+        await writer.importSubscriptions([_feed('one')]);
+        check = expectLater(
+          importer.importSubscriptions([
+            _feed('two').copyWith(url: 'HTTPS://EXAMPLE.org/one#top'),
+            _feed('three'),
+          ]),
+          completion(1),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      });
+      await check;
+      expect((await writer.loadFeeds()).map((feed) => feed.id), [
+        'one',
+        'three',
+      ]);
+    },
+  );
+
+  test(
+    'a persistent writer lock fails cleanly and the connection recovers',
+    () async {
+      final path = '${directory.path}/locked.sqlite';
+      final writer = LibraryDatabase.openAt(path);
+      final importer = LibraryDatabase.openAt(path);
+      addTearDown(writer.close);
+      addTearDown(importer.close);
+      await writer.loadFeeds();
+      await importer.customStatement('PRAGMA busy_timeout = 0');
+      await writer.transaction(() async {
+        await expectLater(
+          importer.importSubscriptions([_feed('one')]),
+          throwsA(
+            isA<DriftRemoteException>().having(
+              (e) => e.remoteCause,
+              'remoteCause',
+              isA<SqliteException>().having((e) => e.resultCode, 'resultCode', 5),
+            ),
+          ),
+        );
+      });
+      expect(await importer.loadFeeds(), isEmpty);
+      expect(await importer.importSubscriptions([_feed('one')]), 1);
+    },
+  );
+
+  test('a busy error inside a transaction never replays its body', () async {
+    final db = LibraryDatabase.openAt('${directory.path}/rollback.sqlite');
+    addTearDown(db.close);
+    final failure = SqliteException(
+      extendedResultCode: 5,
+      message: 'database is locked',
+      causingStatement: 'BEGIN IMMEDIATE',
+    );
+    var calls = 0;
+    await expectLater(
+      db.transaction<void>(() async {
+        calls++;
+        await db.importSubscriptions([_feed('one')]);
+        throw failure;
+      }),
+      throwsA(same(failure)),
+    );
+    expect(calls, 1);
+    expect(await db.loadFeeds(), isEmpty);
+  });
 
   test(
     'concurrent stores deduplicate canonical URLs inside the transaction',

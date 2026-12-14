@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:drift/isolate.dart' show DriftRemoteException;
+import 'package:drift/native.dart' show SqliteException;
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../models/article.dart';
@@ -149,6 +151,39 @@ class LibraryDatabase extends _$LibraryDatabase {
       ),
       onMigration: onMigration,
     );
+  }
+
+  // Independent foreground and background connections can get SQLITE_BUSY
+  // immediately even with a busy timeout. Never replay a body or a commit.
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) async {
+    const sqliteBusy = 5;
+    final elapsed = Stopwatch()..start();
+    var started = false;
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await super.transaction(() {
+          started = true;
+          return action();
+        }, requireNew: requireNew);
+      } catch (failure) {
+        final error = failure is DriftRemoteException
+            ? failure.remoteCause
+            : failure;
+        if (started ||
+            error is! SqliteException ||
+            error.resultCode != sqliteBusy ||
+            error.causingStatement != 'BEGIN IMMEDIATE' ||
+            attempt >= 5 ||
+            elapsed.elapsedMilliseconds >= 1000) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 20 << attempt));
+      }
+    }
   }
 
   @override
