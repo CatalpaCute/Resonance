@@ -15,9 +15,14 @@ import '../models/article.dart';
 import '../models/feed_source.dart';
 import '../models/reader_settings.dart';
 import '../state/reader_controller.dart';
-import '../theme/app_dimens.dart';
 import '../theme/app_theme.dart';
 import '../utils/global_search.dart';
+import 'desktop/window_actions.dart';
+import 'dialogs/keyboard_shortcuts_dialog.dart';
+import 'shell/inline_banner.dart';
+import 'shell/main_canvas.dart';
+import 'shell/resize_handle.dart';
+import 'shell/workspace_pane.dart';
 import 'views/add_source_view.dart';
 import 'views/library_startup_view.dart';
 import 'views/settings_view.dart';
@@ -334,7 +339,7 @@ class _ReaderHomeState extends State<ReaderHome> {
     showFluidDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) {
-        return const _KeyboardShortcutsDialog();
+        return const KeyboardShortcutsDialog();
       },
     );
   }
@@ -753,7 +758,7 @@ class _ReaderHomeState extends State<ReaderHome> {
                                               ),
                                               duration: _shellMotionDuration,
                                               curve: _shellMotionCurve,
-                                              child: _MainCanvas(
+                                              child: MainCanvas(
                                                 compact: compact,
                                                 mobileRestyled:
                                                     usePortraitMobileHome,
@@ -764,12 +769,12 @@ class _ReaderHomeState extends State<ReaderHome> {
                                                     if (controller
                                                             .errorMessage !=
                                                         null)
-                                                      _InlineBanner(
+                                                      InlineBanner(
                                                         icon: Icons
                                                             .warning_amber_rounded,
                                                         text: controller
                                                             .errorMessage!,
-                                                        kind: _BannerKind.error,
+                                                        kind: BannerKind.error,
                                                         compact: compact,
                                                         onClose: controller
                                                             .clearError,
@@ -777,12 +782,12 @@ class _ReaderHomeState extends State<ReaderHome> {
                                                     if (controller
                                                             .statusMessage !=
                                                         null)
-                                                      _InlineBanner(
+                                                      InlineBanner(
                                                         icon:
                                                             Icons.sync_rounded,
                                                         text: controller
                                                             .statusMessage!,
-                                                        kind: _BannerKind.info,
+                                                        kind: BannerKind.info,
                                                         compact: compact,
                                                         onClose: controller
                                                             .clearStatus,
@@ -1213,7 +1218,7 @@ class _ReaderHomeState extends State<ReaderHome> {
   Widget _buildDesktopWorkspace() {
     if (controller.isFirstLaunchEmptyLibrary &&
         controller.currentRoute == AppRouteId.allArticles) {
-      return _WorkspacePane(
+      return WorkspacePane(
         child: OnboardingWelcomePanel(
           controller: controller,
           compact: false,
@@ -1239,7 +1244,7 @@ class _ReaderHomeState extends State<ReaderHome> {
                 curve: kFluidMotionCurve,
                 child: IgnorePointer(
                   ignoring: focusMode,
-                  child: _WorkspacePane(
+                  child: WorkspacePane(
                     showTrailingDivider: true,
                     child: SourcePanel(controller: controller, compact: false),
                   ),
@@ -1263,7 +1268,7 @@ class _ReaderHomeState extends State<ReaderHome> {
                 curve: kFluidMotionCurve,
                 child: IgnorePointer(
                   ignoring: focusMode,
-                  child: _WorkspacePane(
+                  child: WorkspacePane(
                     showTrailingDivider: true,
                     child:
                         ArticleListPanel(controller: controller, compact: false),
@@ -1300,12 +1305,12 @@ class _ReaderHomeState extends State<ReaderHome> {
               },
               child: const SizedBox(
                 width: 10,
-                child: Center(child: _ResizeHandle()),
+                child: Center(child: ResizeHandle()),
               ),
             ),
           ),
         Expanded(
-          child: _WorkspacePane(
+          child: WorkspacePane(
             child: ArticleReaderPanel(
               controller: controller,
               compact: false,
@@ -1325,7 +1330,7 @@ class _ReaderHomeState extends State<ReaderHome> {
   Widget _buildDesktopFocusedWorkspace() {
     if (controller.isFirstLaunchEmptyLibrary &&
         controller.currentRoute == AppRouteId.allArticles) {
-      return _WorkspacePane(
+      return WorkspacePane(
         child: OnboardingWelcomePanel(
           controller: controller,
           compact: false,
@@ -1336,13 +1341,13 @@ class _ReaderHomeState extends State<ReaderHome> {
       children: <Widget>[
         SizedBox(
           width: 248,
-          child: _WorkspacePane(
+          child: WorkspacePane(
             showTrailingDivider: true,
             child: SourcePanel(controller: controller, compact: false),
           ),
         ),
         Expanded(
-          child: _WorkspacePane(
+          child: WorkspacePane(
             child: ArticleListPanel(controller: controller, compact: false),
           ),
         ),
@@ -1559,14 +1564,14 @@ class _ReaderHomeState extends State<ReaderHome> {
               children: <Widget>[
                 SizedBox(
                   width: leftPaneWidth,
-                  child: _WorkspacePane(
+                  child: WorkspacePane(
                     showTrailingDivider: true,
                     child: SourcePanel(controller: controller, compact: false),
                   ),
                 ),
                 SizedBox(
                   width: controller.articleListPaneWidth,
-                  child: _WorkspacePane(
+                  child: WorkspacePane(
                     showTrailingDivider: true,
                     child: ArticleListPanel(
                         controller: controller, compact: false),
@@ -1581,11 +1586,11 @@ class _ReaderHomeState extends State<ReaderHome> {
                   },
                   child: const SizedBox(
                     width: resizeHandleWidth,
-                    child: Center(child: _ResizeHandle()),
+                    child: Center(child: ResizeHandle()),
                   ),
                 ),
                 Expanded(
-                  child: _WorkspacePane(
+                  child: WorkspacePane(
                     child: ArticleReaderPanel(
                       controller: controller,
                       compact: false,
@@ -2193,7 +2198,7 @@ class _ShellHeader extends StatelessWidget {
                     else if (compact && compactReading)
                       const SizedBox(width: 12),
                     if (_useWindowsWindowChrome && !compact)
-                      _WindowActions(brightness: Theme.of(context).brightness)
+                      WindowActions(brightness: Theme.of(context).brightness)
                     else if (!compact)
                       const SizedBox(width: 10),
                   ],
@@ -4127,363 +4132,5 @@ class _PanelToggleGlyphPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PanelToggleGlyphPainter other) {
     return other.color != color || other.collapsed != collapsed;
-  }
-}
-
-class _WindowActions extends StatefulWidget {
-  const _WindowActions({
-    required this.brightness,
-  });
-
-  final Brightness brightness;
-
-  @override
-  State<_WindowActions> createState() => _WindowActionsState();
-}
-
-class _WindowActionsState extends State<_WindowActions> with WindowListener {
-  bool _isMaximized = false;
-
-  @override
-  void initState() {
-    super.initState();
-    windowManager.addListener(this);
-    _syncState();
-  }
-
-  Future<void> _syncState() async {
-    _isMaximized = await windowManager.isMaximized();
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
-  @override
-  void dispose() {
-    windowManager.removeListener(this);
-    super.dispose();
-  }
-
-  @override
-  void onWindowMaximize() {
-    setState(() {
-      _isMaximized = true;
-    });
-  }
-
-  @override
-  void onWindowUnmaximize() {
-    setState(() {
-      _isMaximized = false;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        WindowCaptionButton.minimize(
-          brightness: widget.brightness,
-          onPressed: () => windowManager.minimize(),
-        ),
-        _isMaximized
-            ? WindowCaptionButton.unmaximize(
-                brightness: widget.brightness,
-                onPressed: () => windowManager.unmaximize(),
-              )
-            : WindowCaptionButton.maximize(
-                brightness: widget.brightness,
-                onPressed: () => windowManager.maximize(),
-              ),
-        WindowCaptionButton.close(
-          brightness: widget.brightness,
-          onPressed: () => windowManager.close(),
-        ),
-      ],
-    );
-  }
-}
-
-class _MainCanvas extends StatelessWidget {
-  const _MainCanvas({
-    required this.compact,
-    required this.mobileRestyled,
-    required this.flatDesktopSurface,
-    required this.child,
-  });
-
-  final bool compact;
-  final bool mobileRestyled;
-  final bool flatDesktopSurface;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-
-    if (mobileRestyled) {
-      return ColoredBox(
-        color: _mobilePageBackgroundOf(context),
-        child: child,
-      );
-    }
-
-    if (flatDesktopSurface) {
-      return child;
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: palette.canvasBackground,
-        borderRadius: BorderRadius.circular(compact ? 12 : 18),
-        border: Border.all(color: palette.border),
-        gradient: LinearGradient(
-          colors: <Color>[
-            palette.canvasBackground,
-            palette.panelMutedBackground
-                .withValues(alpha: compact ? 0.55 : 0.80),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: child,
-    );
-  }
-}
-
-class _WorkspacePane extends StatelessWidget {
-  const _WorkspacePane({
-    required this.child,
-    this.showTrailingDivider = false,
-  });
-
-  final Widget child;
-  final bool showTrailingDivider;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: showTrailingDivider
-            ? Border(
-                right: BorderSide(color: palette.divider),
-              )
-            : null,
-      ),
-      child: child,
-    );
-  }
-}
-
-enum _BannerKind {
-  info,
-  error,
-}
-
-class _InlineBanner extends StatelessWidget {
-  const _InlineBanner({
-    required this.icon,
-    required this.text,
-    required this.kind,
-    required this.compact,
-    required this.onClose,
-  });
-
-  final IconData icon;
-  final String text;
-  final _BannerKind kind;
-  final bool compact;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-    final bool isError = kind == _BannerKind.error;
-    final Color foreground =
-        isError ? theme.colorScheme.error : theme.colorScheme.primary;
-    final Color background =
-        foreground.withValues(alpha: isError ? 0.09 : 0.08);
-
-    return Container(
-      margin: EdgeInsets.fromLTRB(compact ? 10 : 12, 10, compact ? 10 : 12, 0),
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : 14,
-        vertical: compact ? 9 : 11,
-      ),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: foreground.withValues(alpha: 0.14)),
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(icon, size: 17, color: foreground),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              text,
-              maxLines: compact ? 3 : 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: onClose,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 16,
-              color: palette.secondaryText,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ResizeHandle extends StatefulWidget {
-  const _ResizeHandle();
-
-  @override
-  State<_ResizeHandle> createState() => _ResizeHandleState();
-}
-
-class _ResizeHandleState extends State<_ResizeHandle> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-    final ThemeData theme = Theme.of(context);
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        duration: kFluidMotionFastDuration,
-        curve: kFluidMotionCurve,
-        width: _hovered ? 3.5 : 2,
-        height: _hovered ? 72 : 56,
-        decoration: BoxDecoration(
-          color: _hovered
-              ? theme.colorScheme.primary.withValues(alpha: 0.45)
-              : palette.border,
-          borderRadius: BorderRadius.circular(999),
-        ),
-      ),
-    );
-  }
-}
-
-class _KeyboardShortcutsDialog extends StatelessWidget {
-  const _KeyboardShortcutsDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-    final AppStrings strings = context.strings;
-    final bool isMac = defaultTargetPlatform == TargetPlatform.macOS;
-    final List<({String label, String shortcut})> items =
-        <({String label, String shortcut})>[
-      (label: strings.shortcutSearch, shortcut: isMac ? '⌘ K' : 'Ctrl K'),
-      (label: strings.shortcutNextArticle, shortcut: 'J'),
-      (label: strings.shortcutPreviousArticle, shortcut: 'K'),
-      (label: strings.shortcutToggleRead, shortcut: 'M'),
-      (label: strings.shortcutToggleStar, shortcut: 'S'),
-      (label: strings.shortcutToggleReadLater, shortcut: 'B'),
-      (label: strings.shortcutToggleFocus, shortcut: 'F'),
-      (label: strings.shortcutToggleFullText, shortcut: 'E'),
-      (label: strings.shortcutRefresh, shortcut: 'R'),
-      (label: strings.shortcutExitFocus, shortcut: 'Esc'),
-      (label: strings.shortcutHelp, shortcut: '?'),
-    ];
-
-    return Dialog(
-      backgroundColor: palette.panelBackground,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppDimens.radiusLg),
-        side: BorderSide(color: palette.border),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      strings.keyboardShortcutsTitle,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip:
-                        MaterialLocalizations.of(context).closeButtonTooltip,
-                    icon: Icon(
-                      Icons.close_rounded,
-                      size: 18,
-                      color: palette.secondaryText,
-                    ),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Divider(height: 1, color: palette.divider),
-              const SizedBox(height: 10),
-              for (final item in items)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          item.label,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: palette.secondaryText,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.panelMutedBackground,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: palette.border),
-                        ),
-                        child: Text(
-                          item.shortcut,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.w600,
-                            color: palette.secondaryText,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
