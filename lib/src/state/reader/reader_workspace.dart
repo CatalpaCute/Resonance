@@ -5,10 +5,16 @@ import '../../models/feed_source.dart';
 import '../library/library_state.dart';
 
 class ReaderWorkspace {
-  ReaderWorkspace(this.library, this._changed, this._currentRoute)
-    : _lastWorkspaceRoute = _currentRoute;
+  ReaderWorkspace(
+    this.library,
+    this._changed,
+    this._currentRoute, {
+    void Function()? onPaneWidthChanged,
+  }) : _paneWidthChanged = onPaneWidthChanged ?? _changed,
+       _lastWorkspaceRoute = _currentRoute;
   final LibraryState library;
   final void Function() _changed;
+  final void Function() _paneWidthChanged;
   AppRouteId _currentRoute;
   AppRouteId _lastWorkspaceRoute;
   BookmarkFilter _bookmarkFilter = BookmarkFilter.starred;
@@ -161,7 +167,7 @@ class ReaderWorkspace {
 
   void setArticleListPaneWidth(double width) {
     _articleListPaneWidth = width.clamp(280, 520);
-    _changed();
+    _paneWidthChanged();
   }
 
   Future<void> navigateToHomeFromNotification() async {

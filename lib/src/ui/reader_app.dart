@@ -195,7 +195,7 @@ class _ReaderHomeState extends State<ReaderHome> {
       initialPage: phoneNavigationIndexFor(controller.currentRoute),
     );
     _mobileSearchController.addListener(_handleMobileSearchQueryChanged);
-    controller.addListener(_handleControllerChanged);
+    controller.shellChanges.addListener(_handleControllerChanged);
     HardwareKeyboard.instance.addHandler(_handleHomeKeyboard);
     _syncControllerSnapshot();
   }
@@ -204,15 +204,15 @@ class _ReaderHomeState extends State<ReaderHome> {
   void didUpdateWidget(covariant ReaderHome oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_handleControllerChanged);
-      widget.controller.addListener(_handleControllerChanged);
+      oldWidget.controller.shellChanges.removeListener(_handleControllerChanged);
+      widget.controller.shellChanges.addListener(_handleControllerChanged);
       _syncControllerSnapshot();
     }
   }
 
   @override
   void dispose() {
-    controller.removeListener(_handleControllerChanged);
+    controller.shellChanges.removeListener(_handleControllerChanged);
     HardwareKeyboard.instance.removeHandler(_handleHomeKeyboard);
     _phonePageController.dispose();
     _mobileSearchController.removeListener(_handleMobileSearchQueryChanged);
@@ -394,8 +394,18 @@ class _ReaderHomeState extends State<ReaderHome> {
     });
   }
 
-  void _selectPhoneNavigationIndex(int index) {
-    _animatePhonePageTo(index);
+  // The navigation bar reads theme and translations from its own context.
+  // Its only changing input from the workspace is the selected destination.
+  PhoneNavigationBar? _phoneNavigation;
+
+  PhoneNavigationBar _phoneNavigationFor(AppRouteId route) {
+    final index = phoneNavigationIndexFor(route);
+    final current = _phoneNavigation;
+    if (current != null && current.selectedIndex == index) return current;
+    return _phoneNavigation = PhoneNavigationBar(
+      selectedIndex: index,
+      onDestinationSelected: _animatePhonePageTo,
+    );
   }
 
   void _animatePhonePageTo(int index) {
@@ -446,7 +456,7 @@ class _ReaderHomeState extends State<ReaderHome> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: controller,
+      animation: controller.shellChanges,
       builder: (BuildContext context, _) {
         final ReaderPalette palette = AppTheme.paletteOf(context);
 
@@ -538,13 +548,7 @@ class _ReaderHomeState extends State<ReaderHome> {
                             : palette.shellBackground,
                         drawer: useDrawer ? mobileDrawer : null,
                         bottomNavigationBar: showPhoneBottomNavigation
-                            ? PhoneNavigationBar(
-                                selectedIndex: phoneNavigationIndexFor(
-                                  controller.currentRoute,
-                                ),
-                                onDestinationSelected:
-                                    _selectPhoneNavigationIndex,
-                              )
+                            ? _phoneNavigationFor(controller.currentRoute)
                             : null,
                         body: ReaderShellBody(
                           controller: controller,

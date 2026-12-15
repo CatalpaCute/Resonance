@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsstool/src/localization/app_language.dart';
+import 'package:rsstool/src/localization/app_strings.dart';
 import 'package:rsstool/src/models/app_route.dart';
 import 'package:rsstool/src/models/archived_source.dart';
 import 'package:rsstool/src/models/article.dart';
@@ -16,7 +17,10 @@ import 'package:rsstool/src/services/json_store.dart';
 import 'package:rsstool/src/services/rss_service.dart';
 import 'package:rsstool/src/state/reader_controller.dart';
 import 'package:rsstool/src/ui/reader_app.dart';
+import 'package:rsstool/src/ui/shell/brand_mark.dart';
+import 'package:rsstool/src/ui/shell/reader_shell_body.dart';
 import 'package:rsstool/src/ui/widgets/article_list_panel.dart';
+import 'package:rsstool/src/ui/widgets/source_panel.dart';
 
 import 'test_support/fake_official_cloud_service.dart';
 
@@ -307,6 +311,101 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'phone navigation survives article changes and follows locale and tabs',
+    (tester) async {
+      final controller = await mountShell(tester, 390);
+      NavigationBar bar() =>
+          tester.widget<NavigationBar>(find.byType(NavigationBar));
+      final initial = bar();
+      await controller.toggleStarred(controller.articles.first);
+      await tester.pumpAndSettle();
+      expect(bar(), same(initial));
+      await controller.setAppLanguageMode(AppLanguageMode.zhCn);
+      await tester.pumpAndSettle();
+      expect(
+        (bar().destinations.first as NavigationDestination).label,
+        isNot((initial.destinations.first as NavigationDestination).label),
+      );
+      await tester.tap(find.byType(NavigationDestination).at(1));
+      await tester.pumpAndSettle();
+      expect(bar().selectedIndex, 1);
+      final bookmarks = tester
+          .widget<ArticleListPanel>(find.byType(ArticleListPanel))
+          .scrollController!;
+      bookmarks.jumpTo(120);
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(BrandMark), const Offset(100, 0));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.currentRoute, AppRouteId.bookmarks);
+      expect(bookmarks.offset, 120);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('Android back closes the drawer before collapsing filters', (
+    tester,
+  ) async {
+    final controller = await mountShell(tester, 800);
+    await controller.setMobileSidebarMode(MobileSidebarMode.drawer);
+    await tester.pumpAndSettle();
+    CompactSourceFilterHeader filter() =>
+        tester.widget<CompactSourceFilterHeader>(
+          find.byType(CompactSourceFilterHeader),
+        );
+    filter().onExpandedChanged(true);
+    await tester.pumpAndSettle();
+    final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
+    scaffold.openDrawer();
+    await tester.pumpAndSettle();
+    expect(scaffold.isDrawerOpen, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(scaffold.isDrawerOpen, isFalse);
+    expect(filter().expanded, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(filter().expanded, isFalse);
+    expect(controller.currentRoute, AppRouteId.allArticles);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final width in [800, 1600]) {
+    testWidgets('pane width updates stay local at $width', (tester) async {
+      final controller = await mountShell(tester, width.toDouble());
+      if (width < 980) {
+        await controller.setMobileWorkspaceMode(MobileWorkspaceMode.multiPane);
+        await tester.pumpAndSettle();
+      }
+      final shell = tester.widget<ReaderShellBody>(
+        find.byType(ReaderShellBody),
+      );
+      final list = find.byType(ArticleListPanel);
+      var updates = 0;
+      controller.addListener(() => updates++);
+      for (final requested in [400.0, 260.0, 550.0]) {
+        controller.setArticleListPaneWidth(requested);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(list).width, requested.clamp(280, 520));
+        expect(
+          tester.widget<ReaderShellBody>(find.byType(ReaderShellBody)),
+          same(shell),
+        );
+      }
+      expect(updates, 3);
+      await controller.toggleStarred(controller.articles.first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<ReaderShellBody>(find.byType(ReaderShellBody)),
+        isNot(same(shell)),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('phone destinations and Android back synchronize the page', (
     tester,
   ) async {
@@ -324,6 +423,17 @@ void main() {
         index,
       );
     }
+    final strings = tester.element(find.byType(NavigationBar)).strings;
+    await tester.tap(find.text(strings.settingsCategoryAi));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-category-ai')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(controller.currentRoute, AppRouteId.settings);
+    expect(
+      find.byKey(const ValueKey('settings-category-list')),
+      findsOneWidget,
+    );
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(controller.currentRoute, AppRouteId.allArticles);

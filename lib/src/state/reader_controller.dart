@@ -68,6 +68,7 @@ class ReaderController extends ChangeNotifier {
     _library,
     _publish,
     ReaderSettings.defaults.startupRoute,
+    onPaneWidthChanged: _publishPaneWidth,
   );
   late final _preferences = SettingsCoordinator(
     _store,
@@ -678,7 +679,7 @@ class ReaderController extends ChangeNotifier {
     _publish();
   }
 
-  // ReaderHome and platform listeners still observe every completed change.
+  // Platform listeners still observe every completed change.
   // Only dependencies read by ReaderApp should trigger a new MaterialApp.
   (LibraryStartupState, String?, String, AppearanceMode, Locale?)
   get _appState => (
@@ -691,14 +692,25 @@ class ReaderController extends ChangeNotifier {
   late final _appChanges = ValueNotifier(_appState);
   Listenable get appChanges => _appChanges;
 
+  // Width updates affect only the resizable workspaces. Keep notifying the
+  // original controller listeners, including integrations outside ReaderHome.
+  final _shellChanges = ValueNotifier<int>(0);
+  Listenable get shellChanges => _shellChanges;
+
+  void _publishPaneWidth() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   void _publish() {
     if (_disposed) return;
     _appChanges.value = _appState;
+    _shellChanges.value++;
     super.notifyListeners();
   }
 
   @override
   void dispose() {
+    _shellChanges.dispose();
     _appChanges.dispose();
     _disposed = true;
     _lifecycle.dispose();
