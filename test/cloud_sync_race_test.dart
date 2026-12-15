@@ -92,6 +92,28 @@ void main() {
     },
   );
 
+  test('malformed cloud collection cannot erase the local library', () async {
+    cloud.feedsByIdentityCode[code] = {'feeds': []};
+    cloud.articlesByIdentityCode[code] = {'articles': 'invalid'};
+
+    await controller.downloadCurrentUserFromCloud();
+
+    final snapshot = await store.load();
+    expect(snapshot.feeds.single.id, 'one');
+    expect(snapshot.articles.single.id, 'entry');
+  });
+
+  test('invalid rows cannot be silently skipped during restore', () async {
+    cloud.feedsByIdentityCode[code] = {'feeds': [null]};
+    cloud.articlesByIdentityCode[code] = {'articles': []};
+
+    await controller.downloadCurrentUserFromCloud();
+
+    final snapshot = await store.load();
+    expect(snapshot.feeds.single.id, 'one');
+    expect(snapshot.articles.single.id, 'entry');
+  });
+
   test('local changes during auto upload cause a second snapshot', () async {
     final synced = Completer<void>();
     controller.addListener(() {
