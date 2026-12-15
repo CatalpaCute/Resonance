@@ -128,6 +128,9 @@ class CloudSyncCoordinator {
           await _buildProfileWithDownloadedAvatar(profile, avatarBytes);
 
       if (!account.isCurrent(session)) return;
+      if (version != _contentVersion) {
+        throw const CloudServiceException(CloudServiceErrorKind.conflict);
+      }
       await _store.replaceLibrary(
         feeds: downloadedFeeds,
         articles: downloadedArticles,
@@ -332,8 +335,9 @@ class CloudSyncCoordinator {
 
   List<FeedSource> _decodeCloudFeedsPayload(Map<String, dynamic> payload) {
     final Object? rawFeeds = payload['feeds'];
-    if (rawFeeds is! List<dynamic>) {
-      return <FeedSource>[];
+    if (rawFeeds is! List<dynamic> ||
+        rawFeeds.any((item) => item is! Map<String, dynamic>)) {
+      throw const CloudServiceException(CloudServiceErrorKind.invalidResponse);
     }
     return rawFeeds.whereType<Map<dynamic, dynamic>>().map((
       Map<dynamic, dynamic> json,
@@ -344,8 +348,9 @@ class CloudSyncCoordinator {
 
   List<Article> _decodeCloudArticlesPayload(Map<String, dynamic> payload) {
     final Object? rawArticles = payload['articles'];
-    if (rawArticles is! List<dynamic>) {
-      return <Article>[];
+    if (rawArticles is! List<dynamic> ||
+        rawArticles.any((item) => item is! Map<String, dynamic>)) {
+      throw const CloudServiceException(CloudServiceErrorKind.invalidResponse);
     }
     return rawArticles.whereType<Map<dynamic, dynamic>>().map((
         Map<dynamic, dynamic> json,
