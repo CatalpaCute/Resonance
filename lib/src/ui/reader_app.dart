@@ -19,9 +19,16 @@ import '../theme/app_theme.dart';
 import '../utils/global_search.dart';
 import 'desktop/window_actions.dart';
 import 'dialogs/keyboard_shortcuts_dialog.dart';
+import 'shell/brand_mark.dart';
+import 'shell/compact_stat.dart';
+import 'shell/header_sidebar_toggle.dart';
 import 'shell/inline_banner.dart';
 import 'shell/main_canvas.dart';
+import 'shell/mobile_header_title.dart';
+import 'shell/mobile_reader_header_title.dart';
+import 'shell/phone_navigation_bar.dart';
 import 'shell/resize_handle.dart';
+import 'shell/shell_motion.dart';
 import 'shell/workspace_pane.dart';
 import 'views/add_source_view.dart';
 import 'views/library_startup_view.dart';
@@ -41,9 +48,6 @@ final bool _isNativeMobilePlatform = !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS ||
         defaultTargetPlatform.name == 'ohos');
-const Duration _shellMotionDuration = Duration(milliseconds: 280);
-const Curve _shellMotionCurve = Cubic(0.18, 0.92, 0.28, 1.0);
-
 Color _mobilePageBackgroundOf(BuildContext context) {
   return AppTheme.paletteOf(context).shellBackground;
 }
@@ -612,8 +616,7 @@ class _ReaderHomeState extends State<ReaderHome> {
                             : palette.shellBackground,
                         drawer: useDrawer ? mobileDrawer : null,
                         bottomNavigationBar: showPhoneBottomNavigation
-                            ? _PhoneNavigationBar(
-                                controller: controller,
+                            ? PhoneNavigationBar(
                                 selectedIndex: _phoneNavigationIndexFor(
                                   controller.currentRoute,
                                 ),
@@ -716,8 +719,8 @@ class _ReaderHomeState extends State<ReaderHome> {
                                           ),
                                         Expanded(
                                           child: AnimatedContainer(
-                                            duration: _shellMotionDuration,
-                                            curve: _shellMotionCurve,
+                                            duration: shellMotionDuration,
+                                            curve: shellMotionCurve,
                                             color: usePortraitMobileHome
                                                 ? mobilePageBackground
                                                 : palette.chromeBackground,
@@ -756,8 +759,8 @@ class _ReaderHomeState extends State<ReaderHome> {
                                                         ? 1
                                                         : 0,
                                               ),
-                                              duration: _shellMotionDuration,
-                                              curve: _shellMotionCurve,
+                                              duration: shellMotionDuration,
+                                              curve: shellMotionCurve,
                                               child: MainCanvas(
                                                 compact: compact,
                                                 mobileRestyled:
@@ -1859,60 +1862,6 @@ class _KeepAlivePhonePageState extends State<_KeepAlivePhonePage>
   }
 }
 
-class _PhoneNavigationBar extends StatelessWidget {
-  const _PhoneNavigationBar({
-    required this.controller,
-    required this.selectedIndex,
-    required this.onDestinationSelected,
-  });
-
-  final ReaderController controller;
-  final int selectedIndex;
-  final ValueChanged<int> onDestinationSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-    final AppStrings strings = context.strings;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: palette.divider.withValues(alpha: 0.72)),
-        ),
-      ),
-      child: NavigationBar(
-        selectedIndex: selectedIndex,
-        maintainBottomViewPadding: true,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        destinations: <NavigationDestination>[
-          NavigationDestination(
-            icon: const Icon(Icons.home_outlined),
-            selectedIcon: const Icon(Icons.home_rounded),
-            label: strings.homeTab,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.bookmark_border_rounded),
-            selectedIcon: const Icon(Icons.bookmark_rounded),
-            label: strings.bookmarksTab,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.format_list_bulleted_rounded),
-            selectedIcon: const Icon(Icons.format_list_bulleted_rounded),
-            label: strings.subscriptionsTab,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.settings_outlined),
-            selectedIcon: const Icon(Icons.settings_rounded),
-            label: strings.settingsTab,
-          ),
-        ],
-        onDestinationSelected: onDestinationSelected,
-      ),
-    );
-  }
-}
-
 class _ShellHeader extends StatelessWidget {
   const _ShellHeader({
     required this.controller,
@@ -2007,14 +1956,14 @@ class _ShellHeader extends StatelessWidget {
       child: Stack(
         children: <Widget>[
           AnimatedSlide(
-            duration: _shellMotionDuration,
-            curve: _shellMotionCurve,
+            duration: shellMotionDuration,
+            curve: shellMotionCurve,
             offset: compact && mobileSearchActive && mobileSearchEnabled
                 ? const Offset(-0.08, 0)
                 : Offset.zero,
             child: AnimatedOpacity(
-              duration: _shellMotionDuration,
-              curve: _shellMotionCurve,
+              duration: shellMotionDuration,
+              curve: shellMotionCurve,
               opacity:
                   compact && mobileSearchActive && mobileSearchEnabled ? 0 : 1,
               child: IgnorePointer(
@@ -2041,7 +1990,7 @@ class _ShellHeader extends StatelessWidget {
                                     .backButtonTooltip,
                               )
                             : showSidebarToggle
-                                ? _HeaderSidebarToggle(
+                                ? HeaderSidebarToggle(
                                     collapsed: sidebarCollapsed,
                                     onTap: onSidebarToggle,
                                   )
@@ -2061,10 +2010,10 @@ class _ShellHeader extends StatelessWidget {
                         padding: const EdgeInsets.only(right: 10),
                         child: Row(
                           children: <Widget>[
-                            const _BrandMark(compact: false),
+                            const BrandMark(compact: false),
                             if (showSidebarToggle) ...<Widget>[
                               const SizedBox(width: 10),
-                              _HeaderSidebarToggle(
+                              HeaderSidebarToggle(
                                 collapsed: sidebarCollapsed,
                                 onTap: onSidebarToggle,
                               ),
@@ -2075,9 +2024,9 @@ class _ShellHeader extends StatelessWidget {
                     Expanded(
                       child: compact
                           ? AnimatedSwitcher(
-                              duration: _shellMotionDuration,
-                              switchInCurve: _shellMotionCurve,
-                              switchOutCurve: _shellMotionCurve,
+                              duration: shellMotionDuration,
+                              switchInCurve: shellMotionCurve,
+                              switchOutCurve: shellMotionCurve,
                               transitionBuilder:
                                   (Widget child, Animation<double> anim) {
                                 return FadeTransition(
@@ -2092,35 +2041,42 @@ class _ShellHeader extends StatelessWidget {
                                 );
                               },
                               child: compactReading
-                                  ? _MobileReaderHeaderTitle(
+                                  ? MobileReaderHeaderTitle(
                                       key: const ValueKey<String>(
                                         'mobile-reader',
                                       ),
-                                      controller: controller,
-                                      article: selectedArticle,
+                                      title: selectedArticle.title,
+                                      sourceTitle: controller.sourceTitleForArticle(selectedArticle),
+                                      iconUrl: controller.sourceIconForArticle(selectedArticle),
                                       strings: strings,
                                       mobileRestyled: mobileRestyled,
                                     )
                                   : compactSettings
-                                      ? _MobileHeaderTitle(
+                                      ? MobileHeaderTitle(
                                           key: const ValueKey<String>(
                                             'mobile-settings',
                                           ),
-                                          controller: controller,
+                                          title: settingsSubPageTitle ?? controller.currentRouteTitle,
                                           strings: strings,
                                           mobileRestyled: mobileRestyled,
-                                          routeTitleOverride:
-                                              settingsSubPageTitle,
+                                          leading: _MobileSearchBrandTrigger(
+                                            enabled: false,
+                                            onOpen: null,
+                                            child: BrandMark(compact: true, mobileRestyled: mobileRestyled),
+                                          ),
                                         )
-                                      : _MobileHeaderTitle(
+                                      : MobileHeaderTitle(
                                           key: const ValueKey<String>(
                                             'mobile-title',
                                           ),
-                                          controller: controller,
+                                          title: controller.currentRouteTitle,
                                           strings: strings,
                                           mobileRestyled: mobileRestyled,
-                                          searchEnabled: mobileSearchEnabled,
-                                          onSearchOpen: onMobileSearchOpen,
+                                          leading: _MobileSearchBrandTrigger(
+                                            enabled: mobileSearchEnabled,
+                                            onOpen: onMobileSearchOpen,
+                                            child: BrandMark(compact: true, mobileRestyled: mobileRestyled),
+                                          ),
                                         ),
                             )
                           : Stack(
@@ -2172,9 +2128,9 @@ class _ShellHeader extends StatelessWidget {
                     ),
                     if (compact && !compactReading)
                       AnimatedSwitcher(
-                        duration: _shellMotionDuration,
-                        switchInCurve: _shellMotionCurve,
-                        switchOutCurve: _shellMotionCurve,
+                        duration: shellMotionDuration,
+                        switchInCurve: shellMotionCurve,
+                        switchOutCurve: shellMotionCurve,
                         child: mobileSearchActive && mobileSearchEnabled
                             ? const SizedBox(
                                 key: ValueKey<String>(
@@ -2187,7 +2143,7 @@ class _ShellHeader extends StatelessWidget {
                                 padding: EdgeInsets.only(
                                   right: mobileRestyled ? 12 : 10,
                                 ),
-                                child: _CompactStat(
+                                child: CompactStat(
                                   mobileRestyled: mobileRestyled,
                                   text: strings.unreadCountStat(
                                     controller.totalUnreadCount,
@@ -2211,13 +2167,13 @@ class _ShellHeader extends StatelessWidget {
               child: IgnorePointer(
                 ignoring: !mobileSearchActive,
                 child: AnimatedSlide(
-                  duration: _shellMotionDuration,
-                  curve: _shellMotionCurve,
+                  duration: shellMotionDuration,
+                  curve: shellMotionCurve,
                   offset:
                       mobileSearchActive ? Offset.zero : const Offset(0.08, 0),
                   child: AnimatedOpacity(
-                    duration: _shellMotionDuration,
-                    curve: _shellMotionCurve,
+                    duration: shellMotionDuration,
+                    curve: shellMotionCurve,
                     opacity: mobileSearchActive ? 1 : 0,
                     child: Padding(
                       padding: EdgeInsets.symmetric(
@@ -2248,51 +2204,6 @@ class _ShellHeader extends StatelessWidget {
       );
     }
     return header;
-  }
-}
-
-class _BrandMark extends StatelessWidget {
-  const _BrandMark({
-    required this.compact,
-    this.mobileRestyled = false,
-  });
-
-  final bool compact;
-  final bool mobileRestyled;
-
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-
-    return Container(
-      width: compact ? (mobileRestyled ? 32 : 24) : 20,
-      height: compact ? (mobileRestyled ? 32 : 24) : 20,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(
-          compact ? (mobileRestyled ? 12 : 8) : 6,
-        ),
-        gradient: LinearGradient(
-          colors: <Color>[
-            theme.colorScheme.primary.withValues(alpha: 0.90),
-            theme.colorScheme.primary.withValues(alpha: 0.28),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        AppBrand.mark,
-        style: (mobileRestyled
-                ? theme.textTheme.titleSmall
-                : theme.textTheme.labelSmall)
-            ?.copyWith(
-          color: theme.colorScheme.onPrimary,
-          fontWeight: FontWeight.w700,
-          height: mobileRestyled ? 1 : null,
-        ),
-      ),
-    );
   }
 }
 
@@ -3808,329 +3719,5 @@ class _MobileSearchBrandTriggerState extends State<_MobileSearchBrandTrigger> {
       },
       child: widget.child,
     );
-  }
-}
-
-class _MobileHeaderTitle extends StatelessWidget {
-  const _MobileHeaderTitle({
-    super.key,
-    required this.controller,
-    required this.strings,
-    required this.mobileRestyled,
-    this.routeTitleOverride,
-    this.searchEnabled = false,
-    this.onSearchOpen,
-  });
-
-  final ReaderController controller;
-  final AppStrings strings;
-  final bool mobileRestyled;
-  final String? routeTitleOverride;
-  final bool searchEnabled;
-  final VoidCallback? onSearchOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-
-    return Row(
-      children: <Widget>[
-        _MobileSearchBrandTrigger(
-          enabled: searchEnabled,
-          onOpen: onSearchOpen,
-          child: _BrandMark(compact: true, mobileRestyled: mobileRestyled),
-        ),
-        SizedBox(width: mobileRestyled ? 12 : 8),
-        Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                routeTitleOverride ?? controller.currentRouteTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mobileRestyled
-                    ? Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          height: 1.15,
-                        )
-                    : Theme.of(context).textTheme.titleMedium,
-              ),
-              SizedBox(height: mobileRestyled ? 2 : 0),
-              Text(
-                strings.appName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: palette.secondaryText,
-                      fontWeight: mobileRestyled ? FontWeight.w500 : null,
-                      height: mobileRestyled ? 1.1 : null,
-                    ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MobileReaderHeaderTitle extends StatelessWidget {
-  const _MobileReaderHeaderTitle({
-    super.key,
-    required this.controller,
-    required this.article,
-    required this.strings,
-    required this.mobileRestyled,
-  });
-
-  final ReaderController controller;
-  final Article article;
-  final AppStrings strings;
-  final bool mobileRestyled;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-    final String sourceTitle = controller.sourceTitleForArticle(article);
-
-    return Row(
-      children: <Widget>[
-        _MobileHeaderSourceAvatar(
-          iconUrl: controller.sourceIconForArticle(article),
-          mobileRestyled: mobileRestyled,
-        ),
-        SizedBox(width: mobileRestyled ? 12 : 8),
-        Expanded(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                article.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontSize: mobileRestyled ? 16 : null,
-                      fontWeight: FontWeight.w600,
-                      height: 1.15,
-                    ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '${strings.appName} @ $sourceTitle',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: palette.secondaryText,
-                      fontWeight: FontWeight.w500,
-                      height: 1.1,
-                    ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MobileHeaderSourceAvatar extends StatelessWidget {
-  const _MobileHeaderSourceAvatar({
-    required this.iconUrl,
-    required this.mobileRestyled,
-  });
-
-  final String? iconUrl;
-  final bool mobileRestyled;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-    final double size = mobileRestyled ? 32 : 26;
-
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: palette.primarySoft,
-        borderRadius: BorderRadius.circular(mobileRestyled ? 12 : 9),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: NetworkImageBox(
-        url: iconUrl,
-        placeholderIcon: iconUrl == null
-            ? Icons.rss_feed_rounded
-            : Icons.public_rounded,
-        iconColor: Theme.of(context).colorScheme.primary,
-        iconSize: mobileRestyled ? 17 : 15,
-        decodeWidth: size,
-      ),
-    );
-  }
-}
-
-class _CompactStat extends StatelessWidget {
-  const _CompactStat({
-    required this.mobileRestyled,
-    required this.text,
-  });
-
-  final bool mobileRestyled;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-
-    return Container(
-      padding: mobileRestyled
-          ? const EdgeInsets.symmetric(horizontal: 14, vertical: 9)
-          : const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: mobileRestyled
-            ? _mobilePageBackgroundOf(context)
-            : palette.panelBackground,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: palette.border),
-      ),
-      child: Text(
-        text,
-        style: mobileRestyled
-            ? Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                )
-            : Theme.of(context).textTheme.bodySmall,
-      ),
-    );
-  }
-}
-
-class _HeaderSidebarToggle extends StatelessWidget {
-  const _HeaderSidebarToggle({
-    required this.collapsed,
-    required this.onTap,
-  });
-
-  final bool collapsed;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ReaderPalette palette = AppTheme.paletteOf(context);
-
-    return Tooltip(
-      message: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: AnimatedContainer(
-            duration: _shellMotionDuration,
-            curve: _shellMotionCurve,
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: palette.panelBackground,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: palette.border),
-            ),
-            alignment: Alignment.center,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: collapsed ? 1 : 0),
-              duration: _shellMotionDuration,
-              curve: _shellMotionCurve,
-              builder: (BuildContext context, double value, Widget? child) {
-                return Transform.scale(
-                  scale: 0.96 + (value * 0.04),
-                  child: _PanelToggleGlyph(
-                    collapsed: value >= 0.5,
-                    color: palette.secondaryText,
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PanelToggleGlyph extends StatelessWidget {
-  const _PanelToggleGlyph({
-    required this.collapsed,
-    required this.color,
-  });
-
-  final bool collapsed;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: const Size(15, 15),
-      painter: _PanelToggleGlyphPainter(
-        color: color,
-        collapsed: collapsed,
-      ),
-    );
-  }
-}
-
-class _PanelToggleGlyphPainter extends CustomPainter {
-  const _PanelToggleGlyphPainter({
-    required this.color,
-    required this.collapsed,
-  });
-
-  final Color color;
-  final bool collapsed;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.35
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final RRect panel = RRect.fromRectAndRadius(
-      Rect.fromLTWH(1.2, 1.4, size.width - 2.4, size.height - 2.8),
-      const Radius.circular(2.4),
-    );
-    canvas.drawRRect(panel, stroke);
-
-    final double dividerX = collapsed ? 5.2 : 9.8;
-    canvas.drawLine(
-      Offset(dividerX, 3),
-      Offset(dividerX, size.height - 3),
-      stroke,
-    );
-
-    final Path arrow = Path();
-    if (collapsed) {
-      arrow
-        ..moveTo(8.3, size.height / 2)
-        ..lineTo(11.1, 5.2)
-        ..moveTo(8.3, size.height / 2)
-        ..lineTo(11.1, size.height - 5.2);
-    } else {
-      arrow
-        ..moveTo(6.9, size.height / 2)
-        ..lineTo(4.1, 5.2)
-        ..moveTo(6.9, size.height / 2)
-        ..lineTo(4.1, size.height - 5.2);
-    }
-    canvas.drawPath(arrow, stroke);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PanelToggleGlyphPainter other) {
-    return other.color != color || other.collapsed != collapsed;
   }
 }
