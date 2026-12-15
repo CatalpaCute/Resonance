@@ -402,11 +402,7 @@ class PrivateWebDavContentSyncService implements ContentSyncService {
   Future<Map<String, dynamic>> downloadArticles(String identityCode) async {
     final Object? decoded = await _client.getJson(
       _articlesPath(identityCode),
-      allowNotFound: true,
     );
-    if (decoded == null) {
-      return _emptyCollectionPayload(identityCode, 'articles');
-    }
     if (decoded is List<dynamic>) {
       return <String, dynamic>{
         'identityCode': identityCode,
@@ -429,11 +425,7 @@ class PrivateWebDavContentSyncService implements ContentSyncService {
   Future<Map<String, dynamic>> downloadFeeds(String identityCode) async {
     final Object? decoded = await _client.getJson(
       _feedsPath(identityCode),
-      allowNotFound: true,
     );
-    if (decoded == null) {
-      return _emptyCollectionPayload(identityCode, 'feeds');
-    }
     if (decoded is List<dynamic>) {
       return <String, dynamic>{
         'identityCode': identityCode,
@@ -472,17 +464,6 @@ class PrivateWebDavContentSyncService implements ContentSyncService {
       await _identityService.updateAvatarMetadata(identityCode);
     }
   }
-}
-
-Map<String, dynamic> _emptyCollectionPayload(
-  String identityCode,
-  String key,
-) {
-  return <String, dynamic>{
-    'identityCode': identityCode,
-    'updatedAt': DateTime.now().toIso8601String(),
-    key: <Object>[],
-  };
 }
 
 Map<String, dynamic> _buildUserRecord(
