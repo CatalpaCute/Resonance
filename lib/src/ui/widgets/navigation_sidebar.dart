@@ -50,7 +50,9 @@ class NavigationSidebar extends StatelessWidget {
         children: <Widget>[
           const SizedBox(height: 10),
           Expanded(
-            child: Padding(
+            child: AnimatedPadding(
+              duration: _sidebarAnimationDuration,
+              curve: _sidebarAnimationCurve,
               padding: EdgeInsets.fromLTRB(
                 collapsed ? 8 : 10,
                 4,
@@ -227,33 +229,45 @@ class _NavItem extends StatelessWidget {
                     maxWidth: 112,
                     child: Padding(
                       padding: const EdgeInsets.only(left: 10),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: textColor,
-                                fontWeight:
-                                    active ? FontWeight.w600 : FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          if (badge != null)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 8),
-                              child: FluidNumericText(
-                                badge!,
-                                alignment: Alignment.centerRight,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.w700,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) => Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: textColor,
+                                  fontWeight: active
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
                                 ),
                               ),
                             ),
-                        ],
+                            if (badge != null)
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: constraints.maxWidth,
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: FluidNumericText(
+                                      badge!,
+                                      alignment: Alignment.centerRight,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.primary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
