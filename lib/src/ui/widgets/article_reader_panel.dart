@@ -1013,19 +1013,33 @@ class _DesktopReaderToolbar extends StatelessWidget {
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             final bool tight = constraints.maxWidth < 620;
+            final available = constraints.maxWidth - (onBack == null ? 0 : 44);
+            // Allow for Material tap targets and leave room for progress.
+            final buttons =
+                4 +
+                (article.url.trim().isEmpty ? 0 : 1) +
+                (onToggleFocusMode == null ? 0 : 1);
+            final compactActions =
+                available < buttons * 40 + 48 + 112 + 24 + 48;
+            const compactControls = 3 * 40 + 34 + 24;
             return Row(
               children: <Widget>[
                 if (onBack != null) ...<Widget>[
                   _ReaderToolbarIconButton(
                     icon: Icons.arrow_back_rounded,
-                    tooltip:
-                        MaterialLocalizations.of(context).backButtonTooltip,
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).backButtonTooltip,
                     onPressed: onBack!,
                   ),
                   const SizedBox(width: 4),
                 ],
                 SizedBox(
-                  width: tight ? 112 : 170,
+                  width: compactActions
+                      ? ((available - compactControls) / 2).clamp(0, 112)
+                      : tight
+                      ? 112
+                      : 170,
                   child: _FadingSingleLineText(
                     sourceTitle,
                     style: theme.textTheme.bodyMedium?.copyWith(
@@ -1035,9 +1049,7 @@ class _DesktopReaderToolbar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Expanded(
-                  child: _ReaderProgressBar(progress: progress),
-                ),
+                Expanded(child: _ReaderProgressBar(progress: progress)),
                 const SizedBox(width: 12),
                 _ReaderToolbarIconButton(
                   icon: article.isRead
@@ -1062,43 +1074,55 @@ class _DesktopReaderToolbar extends StatelessWidget {
                   active: article.savedForLater,
                   onPressed: onReadLaterToggle,
                 ),
-                if (article.url.trim().isNotEmpty)
-                  _ReaderToolbarIconButton(
-                    icon: viewingFullText
-                        ? Icons.chrome_reader_mode_rounded
-                        : Icons.chrome_reader_mode_outlined,
-                    tooltip: strings.fullTextActionTooltip(
-                      viewingFullText: viewingFullText,
-                      cached: hasCachedFullText,
-                    ),
-                    active: viewingFullText,
-                    loading: isExtractingFullText,
-                    onPressed: onToggleFullText,
-                  ),
-                _ReaderToolbarIconButton(
-                  icon: Icons.text_fields_rounded,
-                  tooltip: strings.readerTypographyTooltip,
-                  onPressed: onTypographyPressed,
-                ),
-                if (onToggleFocusMode != null)
-                  _ReaderToolbarIconButton(
-                    icon: focusMode
-                        ? Icons.close_fullscreen_rounded
-                        : Icons.open_in_full_rounded,
-                    tooltip: strings.readerFocusModeTooltip(focusMode),
-                    active: focusMode,
-                    onPressed: onToggleFocusMode!,
-                  ),
-                if (!tight)
-                  _ReaderToolbarIconButton(
-                    icon: Icons.open_in_new_rounded,
-                    tooltip: strings.openOriginal,
-                    onPressed: onOpenOriginal,
-                  )
-                else
-                  _ReaderToolbarMoreButton(
+                if (compactActions)
+                  _CompactReaderMoreButton(
+                    showFullTextAction: article.url.trim().isNotEmpty,
+                    viewingFullText: viewingFullText,
+                    hasCachedFullText: hasCachedFullText,
+                    isExtractingFullText: isExtractingFullText,
+                    onToggleFullText: onToggleFullText,
+                    onTypographyPressed: onTypographyPressed,
                     onOpenOriginal: onOpenOriginal,
+                    focusMode: focusMode,
+                    onToggleFocusMode: onToggleFocusMode,
+                  )
+                else ...[
+                  if (article.url.trim().isNotEmpty)
+                    _ReaderToolbarIconButton(
+                      icon: viewingFullText
+                          ? Icons.chrome_reader_mode_rounded
+                          : Icons.chrome_reader_mode_outlined,
+                      tooltip: strings.fullTextActionTooltip(
+                        viewingFullText: viewingFullText,
+                        cached: hasCachedFullText,
+                      ),
+                      active: viewingFullText,
+                      loading: isExtractingFullText,
+                      onPressed: onToggleFullText,
+                    ),
+                  _ReaderToolbarIconButton(
+                    icon: Icons.text_fields_rounded,
+                    tooltip: strings.readerTypographyTooltip,
+                    onPressed: onTypographyPressed,
                   ),
+                  if (onToggleFocusMode != null)
+                    _ReaderToolbarIconButton(
+                      icon: focusMode
+                          ? Icons.close_fullscreen_rounded
+                          : Icons.open_in_full_rounded,
+                      tooltip: strings.readerFocusModeTooltip(focusMode),
+                      active: focusMode,
+                      onPressed: onToggleFocusMode!,
+                    ),
+                  if (!tight)
+                    _ReaderToolbarIconButton(
+                      icon: Icons.open_in_new_rounded,
+                      tooltip: strings.openOriginal,
+                      onPressed: onOpenOriginal,
+                    )
+                  else
+                    _ReaderToolbarMoreButton(onOpenOriginal: onOpenOriginal),
+                ],
               ],
             );
           },
@@ -1229,10 +1253,11 @@ class _MobileReaderBottomBar extends StatelessWidget {
                     onPressed: onOpenOriginal,
                   )
                 else
-                  _MobileReaderMoreButton(
+                  _CompactReaderMoreButton(
                     showFullTextAction: article.url.trim().isNotEmpty,
                     viewingFullText: viewingFullText,
                     hasCachedFullText: hasCachedFullText,
+                    isExtractingFullText: isExtractingFullText,
                     onToggleFullText: onToggleFullText,
                     onTypographyPressed: onTypographyPressed,
                     onOpenOriginal: onOpenOriginal,
@@ -1257,16 +1282,22 @@ class _MobileReaderBottomBar extends StatelessWidget {
   }
 }
 
-class _MobileReaderMoreButton extends StatelessWidget {
-  const _MobileReaderMoreButton({
+class _CompactReaderMoreButton extends StatelessWidget {
+  const _CompactReaderMoreButton({
     required this.showFullTextAction,
     required this.viewingFullText,
     required this.hasCachedFullText,
     required this.onToggleFullText,
     required this.onTypographyPressed,
     required this.onOpenOriginal,
+    required this.isExtractingFullText,
+    this.focusMode = false,
+    this.onToggleFocusMode,
   });
 
+  final bool isExtractingFullText;
+  final bool focusMode;
+  final VoidCallback? onToggleFocusMode;
   final bool showFullTextAction;
   final bool viewingFullText;
   final bool hasCachedFullText;
@@ -1292,6 +1323,8 @@ class _MobileReaderMoreButton extends StatelessWidget {
         onSelected: (String value) {
           if (value == 'full_text') {
             onToggleFullText();
+          } else if (value == 'focus') {
+            onToggleFocusMode?.call();
           } else if (value == 'typography') {
             onTypographyPressed();
           } else if (value == 'open_original') {
@@ -1302,6 +1335,7 @@ class _MobileReaderMoreButton extends StatelessWidget {
           if (showFullTextAction)
             PopupMenuItem<String>(
               value: 'full_text',
+              enabled: !isExtractingFullText,
               child: Text(
                 context.strings.fullTextActionTooltip(
                   viewingFullText: viewingFullText,
@@ -1313,6 +1347,11 @@ class _MobileReaderMoreButton extends StatelessWidget {
             value: 'typography',
             child: Text(context.strings.readerTypographyTooltip),
           ),
+          if (onToggleFocusMode != null)
+            PopupMenuItem<String>(
+              value: 'focus',
+              child: Text(context.strings.readerFocusModeTooltip(focusMode)),
+            ),
           PopupMenuItem<String>(
             value: 'open_original',
             child: Text(context.strings.openOriginal),
@@ -1600,10 +1639,7 @@ class _SourceAvatar extends StatelessWidget {
 }
 
 class _InlineMeta extends StatelessWidget {
-  const _InlineMeta({
-    required this.icon,
-    required this.label,
-  });
+  const _InlineMeta({required this.icon, required this.label});
 
   final IconData icon;
   final String label;
@@ -1617,12 +1653,14 @@ class _InlineMeta extends StatelessWidget {
       children: <Widget>[
         Icon(icon, size: 15, color: palette.tertiaryText),
         const SizedBox(width: 4),
-        Text(
-          label,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: palette.secondaryText,
-                fontWeight: FontWeight.w500,
-              ),
+        Flexible(
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.secondaryText,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ),
       ],
     );
@@ -2676,14 +2714,16 @@ class _ArticleAdjacentPager extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final List<Article> articles = controller.visibleArticles;
-    final int index =
-        articles.indexWhere((Article item) => item.id == article.id);
+    final int index = articles.indexWhere(
+      (Article item) => item.id == article.id,
+    );
     if (index < 0) {
       return const SizedBox.shrink();
     }
     final Article? previous = index > 0 ? articles[index - 1] : null;
-    final Article? next =
-        index + 1 < articles.length ? articles[index + 1] : null;
+    final Article? next = index + 1 < articles.length
+        ? articles[index + 1]
+        : null;
     if (previous == null && next == null) {
       return const SizedBox.shrink();
     }
@@ -2698,42 +2738,51 @@ class _ArticleAdjacentPager extends StatelessWidget {
         children: <Widget>[
           Divider(height: 1, color: palette.divider),
           const SizedBox(height: 18),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: previous != null
-                    ? _AdjacentArticleCard(
-                        directionLabel: strings.previousArticle,
-                        title: previous.title,
-                        alignEnd: false,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          controller.selectArticle(
-                            previous,
-                            openInReaderRoute: compact,
-                          );
-                        },
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: next != null
-                    ? _AdjacentArticleCard(
-                        directionLabel: strings.nextArticle,
-                        title: next.title,
-                        alignEnd: true,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          controller.selectArticle(
-                            next,
-                            openInReaderRoute: compact,
-                          );
-                        },
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final previousCard = previous == null
+                  ? null
+                  : _AdjacentArticleCard(
+                      directionLabel: strings.previousArticle,
+                      title: previous.title,
+                      alignEnd: false,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        controller.selectArticle(
+                          previous,
+                          openInReaderRoute: compact,
+                        );
+                      },
+                    );
+              final nextCard = next == null
+                  ? null
+                  : _AdjacentArticleCard(
+                      directionLabel: strings.nextArticle,
+                      title: next.title,
+                      alignEnd: true,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        controller.selectArticle(
+                          next,
+                          openInReaderRoute: compact,
+                        );
+                      },
+                    );
+              if (constraints.maxWidth < 320) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 12,
+                  children: [?previousCard, ?nextCard],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: previousCard ?? const SizedBox.shrink()),
+                  const SizedBox(width: 12),
+                  Expanded(child: nextCard ?? const SizedBox.shrink()),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -2805,11 +2854,13 @@ class _AdjacentArticleCardState extends State<_AdjacentArticleCard> {
                       ),
                       const SizedBox(width: 4),
                     ],
-                    Text(
-                      widget.directionLabel,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: palette.tertiaryText,
-                        fontWeight: FontWeight.w600,
+                    Flexible(
+                      child: Text(
+                        widget.directionLabel,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: palette.tertiaryText,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     if (widget.alignEnd) ...<Widget>[
