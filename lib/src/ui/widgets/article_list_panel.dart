@@ -645,40 +645,47 @@ class _ArticleTile extends StatelessWidget {
                       : const SizedBox.shrink(),
                 ),
               ),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Row(
-                      children: <Widget>[
-                        _ReadMarker(
-                          isRead: article.isRead,
-                          color: theme.colorScheme.primary,
-                          borderColor: palette.border,
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            sourceTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: palette.secondaryText,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.12,
+              LayoutBuilder(
+                builder: (context, constraints) => Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Row(
+                        children: <Widget>[
+                          _ReadMarker(
+                            isRead: article.isRead,
+                            color: theme.colorScheme.primary,
+                            borderColor: palette.border,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              sourceTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: palette.secondaryText,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.12,
+                              ),
                             ),
                           ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * 0.7,
+                      ),
+                      child: Text(
+                        _formatTime(article.publishedAt),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: palette.tertiaryText,
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _formatTime(article.publishedAt),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: palette.tertiaryText,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               SizedBox(height: mobileEmphasis ? 10 : 8),
               AnimatedDefaultTextStyle(

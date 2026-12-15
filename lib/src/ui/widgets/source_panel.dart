@@ -315,34 +315,25 @@ class CompactSourceFilterHeader extends StatelessWidget {
               child: expanded
                   ? Padding(
                       padding: const EdgeInsets.only(top: 10),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _CompactUtilityChip(
-                              icon: Icons.visibility_rounded,
-                              label: strings.unreadOnly,
-                              selected: controller.showOnlyUnread,
-                              onTap: () {
-                                controller.setShowOnlyUnread(
-                                  !controller.showOnlyUnread,
-                                );
-                              },
-                            ),
+                      child: _CompactUtilityActions(
+                        unread: _CompactUtilityChip(
+                          icon: Icons.visibility_rounded,
+                          label: strings.unreadOnly,
+                          selected: controller.showOnlyUnread,
+                          onTap: () => controller.setShowOnlyUnread(
+                            !controller.showOnlyUnread,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _CompactUtilityChip(
-                              icon: Icons.tune_rounded,
-                              label: strings.subscriptionManagement,
-                              onTap: () {
-                                controller.setCurrentRoute(
-                                  AppRouteId.discoverAddSource,
-                                );
-                                onExpandedChanged(false);
-                              },
-                            ),
-                          ),
-                        ],
+                        ),
+                        manage: _CompactUtilityChip(
+                          icon: Icons.tune_rounded,
+                          label: strings.subscriptionManagement,
+                          onTap: () {
+                            controller.setCurrentRoute(
+                              AppRouteId.discoverAddSource,
+                            );
+                            onExpandedChanged(false);
+                          },
+                        ),
                       ),
                     )
                   : const SizedBox.shrink(),
@@ -957,6 +948,36 @@ class _CompactToggleChip extends StatelessWidget {
   }
 }
 
+class _CompactUtilityActions extends StatelessWidget {
+  const _CompactUtilityActions({required this.unread, required this.manage});
+
+  final _CompactUtilityChip unread;
+  final _CompactUtilityChip manage;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final labelWidth = (constraints.maxWidth - 8) / 2 -
+            _CompactUtilityChip.nonTextWidth;
+        if (unread.fits(context, labelWidth) && manage.fits(context, labelWidth)) {
+          return Row(
+            children: [
+              Expanded(child: unread),
+              const SizedBox(width: 8),
+              Expanded(child: manage),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [unread, const SizedBox(height: 8), manage],
+        );
+      },
+    );
+  }
+}
+
 class _CompactUtilityChip extends StatelessWidget {
   const _CompactUtilityChip({
     required this.icon,
@@ -969,6 +990,28 @@ class _CompactUtilityChip extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
   final bool selected;
+
+  // Horizontal padding, border, icon and gap.
+  static const double nonTextWidth = 2 * (12 + 1) + 16 + 6;
+
+  TextStyle _labelStyle(BuildContext context) => DefaultTextStyle.of(context)
+      .style
+      .merge(Theme.of(context).textTheme.bodySmall)
+      .copyWith(fontWeight: FontWeight.w600);
+
+  bool fits(BuildContext context, double width) {
+    if (width <= 0) return false;
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: _labelStyle(context)),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.localeOf(context),
+      maxLines: 2,
+    )..layout(maxWidth: width);
+    final fits = !painter.didExceedMaxLines;
+    painter.dispose();
+    return fits;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1005,13 +1048,15 @@ class _CompactUtilityChip extends StatelessWidget {
                     : palette.secondaryText,
               ),
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: selected
-                      ? theme.colorScheme.primary
-                      : palette.secondaryText,
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: _labelStyle(context).copyWith(
+                    color: selected
+                        ? theme.colorScheme.primary
+                        : palette.secondaryText,
+                  ),
                 ),
               ),
             ],
