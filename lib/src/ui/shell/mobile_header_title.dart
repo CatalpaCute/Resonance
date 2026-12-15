@@ -41,17 +41,19 @@ class MobileHeaderTitle extends StatelessWidget {
                       )
                     : Theme.of(context).textTheme.titleMedium,
               ),
-              SizedBox(height: mobileRestyled ? 2 : 0),
-              Text(
-                strings.appName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: palette.secondaryText,
-                  fontWeight: mobileRestyled ? FontWeight.w500 : null,
-                  height: mobileRestyled ? 1.1 : null,
+              if (MediaQuery.textScalerOf(context).scale(18) <= 23) ...[
+                SizedBox(height: mobileRestyled ? 2 : 0),
+                Text(
+                  strings.appName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.secondaryText,
+                    fontWeight: mobileRestyled ? FontWeight.w500 : null,
+                    height: mobileRestyled ? 1.1 : null,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
