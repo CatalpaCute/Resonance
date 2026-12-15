@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../models/reader_settings.dart';
@@ -191,7 +192,7 @@ class AppTheme {
       return _buildMaterialYouTheme(brightness, dynamicScheme);
     }
 
-    final String cacheKey = '$id:${brightness.name}';
+    final String cacheKey = '$id:${brightness.name}:${defaultTargetPlatform.name}';
     return _themeCache.putIfAbsent(cacheKey, () {
       switch (id) {
         case 'deep_default':

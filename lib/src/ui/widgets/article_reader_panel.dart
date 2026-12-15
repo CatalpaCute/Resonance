@@ -2052,103 +2052,89 @@ class _FullTextStatusStrip extends StatelessWidget {
     final ReaderPalette palette = AppTheme.paletteOf(context);
     final AppStrings strings = context.strings;
 
-    if (errorMessage != null) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.error.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: theme.colorScheme.error.withValues(alpha: 0.28),
+    final failed = errorMessage != null;
+    if (!failed && !viewingFullText) return const SizedBox.shrink();
+
+    final message = Row(
+      children: [
+        Icon(
+          failed ? Icons.info_outline_rounded : Icons.chrome_reader_mode_rounded,
+          size: failed ? 16 : 15,
+          color: failed ? theme.colorScheme.error : theme.colorScheme.primary,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            errorMessage ?? strings.fullTextBannerLabel,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: failed ? theme.colorScheme.onSurface : palette.secondaryText,
+              height: failed ? 1.35 : null,
+              fontWeight: failed ? null : FontWeight.w500,
+            ),
           ),
         ),
-        child: Row(
-          children: <Widget>[
-            Icon(
-              Icons.info_outline_rounded,
-              size: 16,
-              color: theme.colorScheme.error,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                errorMessage!,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface,
-                  height: 1.35,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            TextButton(
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              ),
-              onPressed: isExtracting ? null : onRefresh,
-              child: Text(strings.fullTextRetry),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              iconSize: 16,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-              onPressed: onDismissError,
-              icon: Icon(Icons.close_rounded, color: palette.secondaryText),
-            ),
-          ],
-        ),
-      );
-    }
-
-    if (!viewingFullText) {
-      return const SizedBox.shrink();
-    }
+      ],
+    );
+    final iconButton = IconButton(
+      visualDensity: VisualDensity.compact,
+      iconSize: 16,
+      constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+      tooltip: failed
+          ? MaterialLocalizations.of(context).closeButtonTooltip
+          : strings.fullTextRefreshTooltip,
+      onPressed: failed ? onDismissError : (isExtracting ? null : onRefresh),
+      icon: Icon(
+        failed ? Icons.close_rounded : Icons.refresh_rounded,
+        color: palette.secondaryText,
+      ),
+    );
+    final textButton = TextButton(
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      ),
+      onPressed: failed ? (isExtracting ? null : onRefresh) : onSwitchToOriginal,
+      child: Text(failed ? strings.fullTextRetry : strings.fullTextSwitchToOriginal),
+    );
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: failed ? 0 : 2,
+      children: failed ? [textButton, iconButton] : [iconButton, textButton],
+    );
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      padding: EdgeInsets.symmetric(horizontal: 12, vertical: failed ? 9 : 7),
       decoration: BoxDecoration(
-        color: palette.panelMutedBackground,
+        color: failed
+            ? theme.colorScheme.error.withValues(alpha: 0.08)
+            : palette.panelMutedBackground,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: palette.border),
+        border: Border.all(
+          color: failed
+              ? theme.colorScheme.error.withValues(alpha: 0.28)
+              : palette.border,
+        ),
       ),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            Icons.chrome_reader_mode_rounded,
-            size: 15,
-            color: theme.colorScheme.primary,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              strings.fullTextBannerLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: palette.secondaryText,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            iconSize: 16,
-            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-            tooltip: strings.fullTextRefreshTooltip,
-            onPressed: isExtracting ? null : onRefresh,
-            icon: Icon(Icons.refresh_rounded, color: palette.secondaryText),
-          ),
-          const SizedBox(width: 2),
-          TextButton(
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            ),
-            onPressed: onSwitchToOriginal,
-            child: Text(strings.fullTextSwitchToOriginal),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final buttonFont = theme.textTheme.labelLarge?.fontSize ?? 14;
+          final scaledFont = MediaQuery.textScalerOf(context).scale(buttonFont);
+          // Reserve room for the localized action and a readable status line.
+          if (constraints.maxWidth < 80 + 16 * scaledFont) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [message, const SizedBox(height: 4), actions],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: message),
+              if (failed) const SizedBox(width: 8),
+              actions,
+            ],
+          );
+        },
       ),
     );
   }

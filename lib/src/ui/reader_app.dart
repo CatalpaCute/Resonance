@@ -44,9 +44,9 @@ import 'workspace/desktop_workspace.dart';
 import 'workspace/phone_workspace.dart';
 import 'workspace/reader_layout_policy.dart';
 
-final bool _useWindowsWindowChrome =
+bool get _useWindowsWindowChrome =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-final bool _isNativeMobilePlatform = !kIsWeb &&
+bool get _isNativeMobilePlatform => !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS ||
         defaultTargetPlatform.name == 'ohos');
@@ -617,6 +617,8 @@ class _ReaderHomeState extends State<ReaderHome> {
                           workspace: showPhoneBottomNavigation
                               ? _buildPhonePagedWorkspace()
                               : FluidAnimatedSwitcher(
+                                  // Outgoing desktop panes cannot use phone constraints.
+                                  key: ValueKey<bool>(compact),
                                   slideOffset: Offset(compact ? 0.045 : 0.025, 0),
                                   child: KeyedSubtree(
                                     key: ValueKey<String>(layout.transitionSignature),
@@ -952,7 +954,10 @@ class _ShellHeader extends StatelessWidget {
     final bool compactSettings = compact &&
         controller.currentRoute == AppRouteId.settings &&
         settingsSubPageTitle != null;
-    final double headerHeight = compact ? 48 : 40;
+    final double headerHeight = compact
+        ? (MediaQuery.textScalerOf(context).scale(18) * 1.5 + 8)
+            .clamp(48.0, double.infinity)
+        : 40;
 
     final Widget header = Container(
       height: headerHeight + topInset,
@@ -1180,9 +1185,7 @@ class _ShellHeader extends StatelessWidget {
                                 ),
                                 child: CompactStat(
                                   mobileRestyled: mobileRestyled,
-                                  text: strings.unreadCountStat(
-                                    controller.totalUnreadCount,
-                                  ),
+                                  count: controller.totalUnreadCount,
                                 ),
                               ),
                       )

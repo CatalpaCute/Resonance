@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rsstool/src/localization/app_language.dart';
@@ -9,15 +10,18 @@ import 'package:rsstool/src/models/app_route.dart';
 import 'package:rsstool/src/models/archived_source.dart';
 import 'package:rsstool/src/models/article.dart';
 import 'package:rsstool/src/models/feed_source.dart';
+import 'package:rsstool/src/models/full_text_cache.dart';
 import 'package:rsstool/src/models/reader_settings.dart';
 import 'package:rsstool/src/models/reading_position.dart';
 import 'package:rsstool/src/models/user_profile.dart';
 import 'package:rsstool/src/services/cloud_service_router.dart';
+import 'package:rsstool/src/services/full_text_extractor.dart';
 import 'package:rsstool/src/services/json_store.dart';
 import 'package:rsstool/src/services/rss_service.dart';
 import 'package:rsstool/src/state/reader_controller.dart';
 import 'package:rsstool/src/ui/reader_app.dart';
 import 'package:rsstool/src/ui/shell/brand_mark.dart';
+import 'package:rsstool/src/ui/shell/compact_stat.dart';
 import 'package:rsstool/src/ui/shell/reader_shell_body.dart';
 import 'package:rsstool/src/ui/widgets/article_list_panel.dart';
 import 'package:rsstool/src/ui/widgets/article_reader_panel.dart';
@@ -82,6 +86,8 @@ class _Store extends JsonStore {
   @override
   Future<Set<String>> loadCachedFullTextIds() async => {};
   @override
+  Future<bool> saveFullTextCache(CachedFullText entry) async => true;
+  @override
   Future<CurrentUserSession> loadCurrentUserSession() async =>
       const CurrentUserSession.signedOut();
   @override
@@ -105,9 +111,23 @@ class _Store extends JsonStore {
   }
 }
 
-ReaderController _create(_Store store) {
+class _Extractor extends FullTextExtractor {
+  bool fail = false;
+
+  @override
+  Future<ExtractedFullText> extractFromUrl(String rawUrl) async {
+    if (fail) throw const FormatException('Extraction failed');
+    return const ExtractedFullText(
+      contentHtml: '<p>Full article</p>',
+      contentText: 'Full article',
+    );
+  }
+}
+
+ReaderController _create(_Store store, {FullTextExtractor? extractor}) {
   final controller = ReaderController(
     store: store,
+    fullTextExtractor: extractor,
     rssService: RssService(),
     cloudServiceResolver: DefaultCloudServiceResolver(
       officialCloudService: FakeOfficialCloudService(),
@@ -267,16 +287,127 @@ void main() {
     WidgetTester tester,
     double width, {
     _Store? store,
+    FullTextExtractor? extractor,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 900);
     addTearDown(tester.view.reset);
-    final controller = _create(store ?? _Store(40));
+    final controller = _create(store ?? _Store(40), extractor: extractor);
     await controller.initialize();
     await tester.pumpWidget(ReaderApp(controller: controller));
     await tester.pumpAndSettle();
     return controller;
   }
+
+  testWidgets(
+    'desktop exits without laying out old panes at phone width',
+    (tester) async {
+      final controller = await mountShell(tester, 1100);
+      final selected = controller.articles.first;
+      await controller.selectArticle(selected, openInReaderRoute: false);
+      for (final mode in DesktopContentSurfaceMode.values) {
+        await controller.setDesktopContentSurfaceMode(mode);
+        await tester.pumpAndSettle();
+        for (final width in [390, 1100, 390, 1100]) {
+          tester.view.physicalSize = Size(width.toDouble(), 900);
+          for (var frame = 0; frame < 4; frame++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '$mode $width frame $frame',
+            );
+            expect(find.byType(ArticleReaderPanel), findsOneWidget);
+            expect(controller.selectedArticleId, selected.id);
+          }
+        }
+        await tester.pumpAndSettle();
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
+
+  testWidgets(
+    'narrow full text strip keeps status and recovery actions usable',
+    (tester) async {
+      final store = _Store(40);
+      store.settings = store.settings.copyWith(
+        appLanguageMode: AppLanguageMode.zhCn,
+      );
+      store.articles[38] = store.articles[38].copyWith(
+        url: 'https://example.org/article',
+      );
+      final extractor = _Extractor();
+      final controller = await mountShell(
+        tester,
+        980,
+        store: store,
+        extractor: extractor,
+      );
+      final article = store.articles[38];
+      await controller.selectArticle(article, openInReaderRoute: false);
+      await tester.pumpAndSettle();
+      final reader = find.byType(ArticleReaderPanel);
+      final strings = tester.element(reader).strings;
+      expect(tester.getSize(reader).width, 280);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      Future<void> tapAction(Finder action) async {
+        await tester.ensureVisible(action);
+        await tester.pumpAndSettle();
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+      }
+
+      for (final scale in [1.0, 1.5, 2.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await controller.toggleFullTextForArticle(article);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(find.text(strings.fullTextBannerLabel)).width,
+          greaterThan(140),
+        );
+        extractor.fail = true;
+        await tapAction(find.byTooltip(strings.fullTextRefreshTooltip));
+        expect(
+          tester.getSize(find.text(strings.fullTextExtractionFailed)).width,
+          greaterThan(140),
+        );
+        extractor.fail = false;
+        await tapAction(find.text(strings.fullTextRetry));
+        expect(find.text(strings.fullTextExtractionFailed), findsNothing);
+        await tapAction(find.text(strings.fullTextSwitchToOriginal));
+        expect(controller.isViewingFullText(article.id), isFalse);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'large unread counts retain system scale and localized semantics',
+    (tester) async {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      final controller = await mountShell(tester, 320, store: _Store(12345));
+      for (final language in [AppLanguageMode.english, AppLanguageMode.zhCn]) {
+        await controller.setAppLanguageMode(language);
+        await tester.pumpAndSettle();
+        final stat = find.byType(CompactStat);
+        final label = tester.element(stat).strings.unreadCountStat(12345);
+        final text = find.descendant(of: stat, matching: find.byType(RichText));
+        final render = tester.renderObject<RenderParagraph>(text);
+        expect(render.textScaler.scale(14), 28);
+        expect(render.getTransformTo(null).entry(0, 0), 1);
+        expect(render.didExceedMaxLines, isFalse);
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('sidebar reverses safely across the desktop breakpoint', (
     tester,
