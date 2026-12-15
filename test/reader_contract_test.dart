@@ -20,6 +20,7 @@ import 'package:rsstool/src/ui/reader_app.dart';
 import 'package:rsstool/src/ui/shell/brand_mark.dart';
 import 'package:rsstool/src/ui/shell/reader_shell_body.dart';
 import 'package:rsstool/src/ui/widgets/article_list_panel.dart';
+import 'package:rsstool/src/ui/widgets/article_reader_panel.dart';
 import 'package:rsstool/src/ui/widgets/source_panel.dart';
 
 import 'test_support/fake_official_cloud_service.dart';
@@ -262,16 +263,164 @@ void main() {
     },
   );
 
-  Future<ReaderController> mountShell(WidgetTester tester, double width) async {
+  Future<ReaderController> mountShell(
+    WidgetTester tester,
+    double width, {
+    _Store? store,
+  }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = Size(width, 900);
     addTearDown(tester.view.reset);
-    final controller = _create(_Store(40));
+    final controller = _create(store ?? _Store(40));
     await controller.initialize();
     await tester.pumpWidget(ReaderApp(controller: controller));
     await tester.pumpAndSettle();
     return controller;
   }
+
+  testWidgets('sidebar reverses safely across the desktop breakpoint', (
+    tester,
+  ) async {
+    await mountShell(tester, 979);
+    for (final width in [980, 979, 980, 979, 980]) {
+      tester.view.physicalSize = Size(width.toDouble(), 900);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('three panes preserve selection and preferred widths', (
+    tester,
+  ) async {
+    final store = _Store(40);
+    store.articles[38] = store.articles[38].copyWith(
+      url: 'https://example.org/article',
+    );
+    final controller = await mountShell(tester, 1600, store: store);
+    await controller.selectArticle(
+      store.articles[38],
+      openInReaderRoute: false,
+    );
+    await tester.pumpAndSettle();
+    final list = find.byType(ArticleListPanel);
+    final scroll = tester
+        .state<ScrollableState>(
+          find.descendant(of: list, matching: find.byType(Scrollable)).first,
+        )
+        .position;
+    scroll.jumpTo(120);
+    for (final preferred in [520.0, 360.0, 280.0]) {
+      controller.setArticleListPaneWidth(preferred);
+      await tester.pumpAndSettle();
+      for (final width in [980, 1024, 1100, 1200, 1360, 1600]) {
+        tester.view.physicalSize = Size(width.toDouble(), 900);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getSize(find.byType(ArticleReaderPanel)).width,
+          greaterThanOrEqualTo(280),
+        );
+        expect(
+          tester.getSize(find.byType(ArticleListPanel)).width,
+          inInclusiveRange(280, preferred),
+        );
+        expect(controller.articleListPaneWidth, preferred);
+        expect(controller.selectedArticleId, '38');
+        expect(scroll.pixels, 120);
+        if (width == 980 && preferred == 520) {
+          final reader = find.byType(ArticleReaderPanel);
+          final strings = tester.element(reader).strings;
+          await tester.tap(
+            find.descendant(
+              of: reader,
+              matching: find.byIcon(Icons.more_horiz_rounded),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(strings.readerTypographyTooltip), findsOneWidget);
+          expect(find.text(strings.openOriginal), findsOneWidget);
+          expect(
+            find.text(
+              strings.fullTextActionTooltip(
+                viewingFullText: false,
+                cached: false,
+              ),
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.text(strings.readerFocusModeTooltip(false)));
+          await tester.pumpAndSettle();
+          expect(tester.getSize(reader).width, greaterThan(700));
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(tester.getSize(find.byType(ArticleListPanel)).width, preferred);
+    }
+    controller.setArticleListPaneWidth(520);
+    tester.view.physicalSize = const Size(1100, 900);
+    await tester.pumpAndSettle();
+    final constrained = tester.getSize(list).width;
+    final divider = find.byWidgetPredicate(
+      (widget) =>
+          widget is MouseRegion &&
+          widget.cursor == SystemMouseCursors.resizeColumn,
+    );
+    await tester.drag(divider, const Offset(-56, 0));
+    await tester.pumpAndSettle();
+    expect(controller.articleListPaneWidth, lessThan(constrained));
+    expect(tester.getSize(list).width, controller.articleListPaneWidth);
+    tester.view.physicalSize = const Size(390, 900);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('compact filters adapt to language and text scaling', (
+    tester,
+  ) async {
+    final controller = await mountShell(tester, 390);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (width, scale) in [
+      (320, 2.0),
+      (390, 1.5),
+      (599, 1.3),
+      (600, 1.0),
+      (680, 1.0),
+      (719, 2.0),
+      (720, 1.3),
+      (800, 1.5),
+    ]) {
+      tester.view.physicalSize = Size(width.toDouble(), 900);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpAndSettle();
+      final header = find.byType(CompactSourceFilterHeader);
+      tester.widget<CompactSourceFilterHeader>(header).onExpandedChanged(true);
+      await tester.pumpAndSettle();
+      final strings = tester.element(header).strings;
+      final unread = find.descendant(
+        of: header,
+        matching: find.text(strings.unreadOnly),
+      );
+      final manage = find.descendant(
+        of: header,
+        matching: find.text(strings.subscriptionManagement),
+      );
+      expect(manage.hitTestable(), findsOneWidget);
+      final previous = controller.showOnlyUnread;
+      await tester.tap(unread);
+      await tester.pumpAndSettle();
+      expect(controller.showOnlyUnread, !previous);
+      expect(tester.takeException(), isNull, reason: 'width $width');
+      if (width == 680) {
+        await controller.setAppLanguageMode(AppLanguageMode.zhCn);
+        await controller.setAppearanceMode(AppearanceMode.dark);
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('resizing switches navigation at the shell breakpoints', (
     tester,
@@ -349,7 +498,7 @@ void main() {
   testWidgets('Android back closes the drawer before collapsing filters', (
     tester,
   ) async {
-    final controller = await mountShell(tester, 800);
+    final controller = await mountShell(tester, 680);
     await controller.setMobileSidebarMode(MobileSidebarMode.drawer);
     await tester.pumpAndSettle();
     CompactSourceFilterHeader filter() =>
