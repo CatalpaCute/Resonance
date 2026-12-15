@@ -25,25 +25,24 @@ import 'navigation/reader_shortcuts.dart';
 import 'shell/brand_mark.dart';
 import 'shell/compact_stat.dart';
 import 'shell/header_sidebar_toggle.dart';
-import 'shell/inline_banner.dart';
-import 'shell/main_canvas.dart';
 import 'shell/mobile_header_title.dart';
 import 'shell/mobile_reader_header_title.dart';
 import 'shell/phone_navigation_bar.dart';
-import 'shell/resize_handle.dart';
+import 'shell/reader_shell_body.dart';
 import 'shell/shell_motion.dart';
-import 'shell/workspace_pane.dart';
 import 'views/add_source_view.dart';
 import 'views/library_startup_view.dart';
 import 'views/settings_view.dart';
-import 'widgets/article_list_panel.dart';
 import 'widgets/article_reader_panel.dart';
 import 'widgets/desktop_smooth_scroll.dart';
 import 'widgets/motion.dart';
 import 'widgets/navigation_sidebar.dart';
 import 'widgets/network_image_box.dart';
-import 'widgets/onboarding_welcome_panel.dart';
-import 'widgets/source_panel.dart';
+import 'workspace/compact_multi_pane_workspace.dart';
+import 'workspace/compact_workspace.dart';
+import 'workspace/desktop_workspace.dart';
+import 'workspace/phone_workspace.dart';
+import 'workspace/reader_layout_policy.dart';
 
 final bool _useWindowsWindowChrome =
     !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
@@ -180,7 +179,6 @@ class _ReaderHomeState extends State<ReaderHome> {
   String _lastMobileSearchQuery = '';
   bool _desktopSettingsOpen = false;
   bool _desktopReaderFocusMode = false;
-  bool _resizingListPane = false;
   String? _settingsSubPageTitle;
   bool _lastCompactLayout = true;
   AppRouteId? _lastObservedRoute;
@@ -454,7 +452,14 @@ class _ReaderHomeState extends State<ReaderHome> {
 
         return LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
-            final bool compact = constraints.maxWidth < 980;
+            final layout = ReaderLayout(
+              width: constraints.maxWidth,
+              nativeMobile: _isNativeMobilePlatform,
+              portrait: MediaQuery.orientationOf(context) == Orientation.portrait,
+              settings: controller.settings,
+              route: controller.currentRoute,
+            );
+            final compact = layout.compact;
             _lastCompactLayout = compact;
             if (!compact && controller.currentRoute == AppRouteId.settings) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -465,21 +470,13 @@ class _ReaderHomeState extends State<ReaderHome> {
                 _openDesktopSettings();
               });
             }
-            final bool usePhoneBottomNavigation =
-                _usePhoneBottomNavigation(constraints);
-            final bool usePortraitMobileHome = usePhoneBottomNavigation ||
-                _usePortraitMobileHome(context, constraints);
-            final Color mobilePageBackground = _mobilePageBackgroundOf(context);
-            final bool useFlatDesktopContentSurface = !compact &&
-                controller.settings.desktopContentSurfaceMode ==
-                    DesktopContentSurfaceMode.flat;
-            final bool useDrawer =
-                !usePhoneBottomNavigation && _useDrawer(constraints.maxWidth);
-            final bool useRail =
-                compact && !usePhoneBottomNavigation && !useDrawer;
+            final usePortraitMobileHome = layout.mobileRestyled;
+            final mobilePageBackground = _mobilePageBackgroundOf(context);
+            final useDrawer = layout.drawer;
+            final useRail = layout.rail;
             final bool showPhoneBottomNavigation =
                 shouldShowPhoneBottomNavigation(
-                  phoneLayout: usePhoneBottomNavigation,
+                  phoneLayout: layout.phone,
                   route: controller.currentRoute,
                   readerOpen: controller.compactReaderOpen,
                 );
@@ -549,353 +546,79 @@ class _ReaderHomeState extends State<ReaderHome> {
                                     _selectPhoneNavigationIndex,
                               )
                             : null,
-                        body: Stack(
-                          children: <Widget>[
-                            Positioned.fill(
-                              child: Column(
-                                children: <Widget>[
-                                  _ShellHeader(
-                                    controller: controller,
-                                    compact: compact,
-                                    mobileRestyled: usePortraitMobileHome,
-                                    searchFocusNode: _searchFocusNode,
-                                    desktopSearchResultsForQuery: (
-                                      String query,
-                                    ) =>
-                                        _desktopSettingsOpen
-                                            ? searchGlobalContent(
-                                                feeds: const <FeedSource>[],
-                                                articles: const <Article>[],
-                                                query: query,
-                                                sourceTitleForArticle:
-                                                    controller
-                                                        .sourceTitleForArticle,
-                                              )
-                                            : _searchResultsForRoute(
-                                                controller.currentRoute,
-                                                query,
-                                              ),
-                                    mobileSearchActive: _mobileSearchActive,
-                                    mobileSearchEnabled:
-                                        usePortraitMobileHome &&
-                                            _canUseMobileSearch,
-                                    mobileSearchController:
-                                        _mobileSearchController,
-                                    mobileSearchFocusNode:
-                                        _mobileSearchFocusNode,
-                                    onMobileSearchOpen: _openMobileSearch,
-                                    onMobileSearchClearOrClose:
-                                        _clearOrCloseMobileSearch,
-                                    topInset: topInset,
-                                    sidebarCollapsed: compact
-                                        ? _compactRailCollapsed
-                                        : controller
-                                            .settings.desktopSidebarCollapsed,
-                                    showSidebarToggle: !compact || useRail,
-                                    onSidebarToggle: () {
-                                      if (compact) {
-                                        setState(() {
-                                          _compactRailCollapsed =
-                                              !_compactRailCollapsed;
-                                        });
-                                      } else {
-                                        controller.setDesktopSidebarCollapsed(
-                                          !controller
-                                              .settings.desktopSidebarCollapsed,
-                                        );
-                                      }
-                                    },
-                                    showMenuButton: compact && useDrawer,
-                                    onMenuPressed: () =>
-                                        _scaffoldKey.currentState?.openDrawer(),
-                                    settingsSubPageTitle: _settingsSubPageTitle,
-                                    onSettingsBack: _showSettingsCategories,
-                                  ),
-                                  Expanded(
-                                    child: Row(
-                                      children: <Widget>[
-                                        if (!compact)
-                                          NavigationSidebar(
-                                            controller: controller,
-                                            collapsed: controller.settings
-                                                .desktopSidebarCollapsed,
-                                            showCollapseToggle: true,
-                                            onOpenSettings:
-                                                _openDesktopSettings,
-                                            onToggleCollapse: () {
-                                              controller
-                                                  .setDesktopSidebarCollapsed(
-                                                !controller.settings
-                                                    .desktopSidebarCollapsed,
-                                              );
-                                            },
-                                          ),
-                                        if (useRail)
-                                          NavigationSidebar(
-                                            controller: controller,
-                                            collapsed: _compactRailCollapsed,
-                                            showCollapseToggle: false,
-                                          ),
-                                        Expanded(
-                                          child: AnimatedContainer(
-                                            duration: shellMotionDuration,
-                                            curve: shellMotionCurve,
-                                            color: usePortraitMobileHome
-                                                ? mobilePageBackground
-                                                : palette.chromeBackground,
-                                            padding: EdgeInsets.fromLTRB(
-                                              usePortraitMobileHome
-                                                  ? 0
-                                                  : compact
-                                                      ? 6
-                                                      : 10,
-                                              usePortraitMobileHome
-                                                  ? 0
-                                                  : compact
-                                                      ? 6
-                                                      : 6,
-                                              usePortraitMobileHome
-                                                  ? 0
-                                                  : compact
-                                                      ? 6
-                                                      : controller.settings
-                                                              .desktopSidebarCollapsed
-                                                          ? 12
-                                                          : 10,
-                                              usePortraitMobileHome
-                                                  ? 0
-                                                  : compact
-                                                      ? 6
-                                                      : 10,
-                                            ),
-                                            child:
-                                                TweenAnimationBuilder<double>(
-                                              tween: Tween<double>(
-                                                end: compact
-                                                    ? 0
-                                                    : controller.settings
-                                                            .desktopSidebarCollapsed
-                                                        ? 1
-                                                        : 0,
-                                              ),
-                                              duration: shellMotionDuration,
-                                              curve: shellMotionCurve,
-                                              child: MainCanvas(
-                                                compact: compact,
-                                                mobileRestyled:
-                                                    usePortraitMobileHome,
-                                                flatDesktopSurface:
-                                                    useFlatDesktopContentSurface,
-                                                child: Column(
-                                                  children: <Widget>[
-                                                    if (controller
-                                                            .errorMessage !=
-                                                        null)
-                                                      InlineBanner(
-                                                        icon: Icons
-                                                            .warning_amber_rounded,
-                                                        text: controller
-                                                            .errorMessage!,
-                                                        kind: BannerKind.error,
-                                                        compact: compact,
-                                                        onClose: controller
-                                                            .clearError,
-                                                      ),
-                                                    if (controller
-                                                            .statusMessage !=
-                                                        null)
-                                                      InlineBanner(
-                                                        icon:
-                                                            Icons.sync_rounded,
-                                                        text: controller
-                                                            .statusMessage!,
-                                                        kind: BannerKind.info,
-                                                        compact: compact,
-                                                        onClose: controller
-                                                            .clearStatus,
-                                                      ),
-                                                    if (controller.canCancelManualRefresh)
-                                                      Align(
-                                                        alignment: Alignment.centerRight,
-                                                        child: TextButton.icon(
-                                                          onPressed: controller.cancelManualRefresh,
-                                                          icon: const Icon(Icons.stop_circle_outlined),
-                                                          label: Text(context.strings.cancelRefresh),
-                                                        ),
-                                                      ),
-                                                    Expanded(
-                                                      child: showPhoneBottomNavigation
-                                                          ? _buildPhonePagedWorkspace(
-                                                              mobileRestyled:
-                                                                  usePortraitMobileHome,
-                                                            )
-                                                          : FluidAnimatedSwitcher(
-                                                              slideOffset: compact
-                                                                  ? const Offset(
-                                                                      0.045, 0)
-                                                                  : const Offset(
-                                                                      0.025, 0),
-                                                              child:
-                                                                  KeyedSubtree(
-                                                                key: ValueKey<
-                                                                    String>(
-                                                                  _bodyTransitionSignature(
-                                                                    compact:
-                                                                        compact,
-                                                                    mobileRestyled:
-                                                                        usePortraitMobileHome,
-                                                                  ),
-                                                                ),
-                                                                child:
-                                                                    _buildBody(
-                                                                  context,
-                                                                  compact:
-                                                                      compact,
-                                                                  mobileRestyled:
-                                                                      usePortraitMobileHome,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                              builder: (
-                                                BuildContext context,
-                                                double value,
-                                                Widget? child,
-                                              ) {
-                                                return Transform.translate(
-                                                  offset: Offset(
-                                                    compact ? 0 : value * 4,
-                                                    0,
-                                                  ),
-                                                  child: child,
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (!compact)
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  ignoring: !_desktopSettingsOpen,
-                                  child: AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 420),
-                                    reverseDuration: const Duration(
-                                      milliseconds: 300,
-                                    ),
-                                    switchInCurve: const Cubic(
-                                      0.2,
-                                      0.9,
-                                      0.24,
-                                      1,
-                                    ),
-                                    switchOutCurve: const Cubic(
-                                      0.32,
-                                      0,
-                                      0.67,
-                                      0,
-                                    ),
-                                    layoutBuilder: (
-                                      Widget? currentChild,
-                                      List<Widget> previousChildren,
-                                    ) {
-                                      return Stack(
-                                        fit: StackFit.expand,
-                                        children: <Widget>[
-                                          ...previousChildren,
-                                          ?currentChild,
-                                        ],
-                                      );
-                                    },
-                                    transitionBuilder: (
-                                      Widget child,
-                                      Animation<double> animation,
-                                    ) {
-                                      final Animation<double> fade =
-                                          CurvedAnimation(
-                                        parent: animation,
-                                        curve: const Interval(0.0, 0.88),
-                                      );
-                                      final Animation<double> scale =
-                                          Tween<double>(
-                                        begin: 0.965,
-                                        end: 1,
-                                      ).animate(
-                                        CurvedAnimation(
-                                          parent: animation,
-                                          curve: const Cubic(
-                                            0.2,
-                                            0.9,
-                                            0.24,
-                                            1,
-                                          ),
-                                        ),
-                                      );
-                                      final Animation<Offset> slide =
-                                          Tween<Offset>(
-                                        begin: const Offset(0, 0.028),
-                                        end: Offset.zero,
-                                      ).animate(
-                                        CurvedAnimation(
-                                          parent: animation,
-                                          curve: const Cubic(
-                                            0.2,
-                                            0.9,
-                                            0.24,
-                                            1,
-                                          ),
-                                        ),
-                                      );
-                                      final Animation<double> blurLift =
-                                          Tween<double>(
-                                        begin: 0.992,
-                                        end: 1,
-                                      ).animate(
-                                        CurvedAnimation(
-                                          parent: animation,
-                                          curve: const Interval(0.18, 1.0),
-                                        ),
-                                      );
-
-                                      return FadeTransition(
-                                        opacity: fade,
-                                        child: SlideTransition(
-                                          position: slide,
-                                          child: ScaleTransition(
-                                            scale: scale,
-                                            child: ScaleTransition(
-                                              scale: blurLift,
-                                              child: child,
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                    child: _desktopSettingsOpen
-                                        ? SettingsView(
-                                            key: const ValueKey<String>(
-                                              'desktop-settings-overlay',
-                                            ),
-                                            controller: controller,
-                                            onClose: _closeDesktopSettings,
-                                          )
-                                        : const SizedBox.shrink(
-                                            key: ValueKey<String>(
-                                              'desktop-settings-empty',
-                                            ),
-                                          ),
+                        body: ReaderShellBody(
+                          controller: controller,
+                          layout: layout,
+                          railCollapsed: _compactRailCollapsed,
+                          settingsOpen: _desktopSettingsOpen,
+                          onOpenSettings: _openDesktopSettings,
+                          onCloseSettings: _closeDesktopSettings,
+                          header: _ShellHeader(
+                            controller: controller,
+                            compact: compact,
+                            mobileRestyled: usePortraitMobileHome,
+                            searchFocusNode: _searchFocusNode,
+                            desktopSearchResultsForQuery: (
+                              String query,
+                            ) =>
+                                _desktopSettingsOpen
+                                    ? searchGlobalContent(
+                                        feeds: const <FeedSource>[],
+                                        articles: const <Article>[],
+                                        query: query,
+                                        sourceTitleForArticle:
+                                            controller
+                                                .sourceTitleForArticle,
+                                      )
+                                    : _searchResultsForRoute(
+                                        controller.currentRoute,
+                                        query,
+                                      ),
+                            mobileSearchActive: _mobileSearchActive,
+                            mobileSearchEnabled:
+                                usePortraitMobileHome &&
+                                    _canUseMobileSearch,
+                            mobileSearchController:
+                                _mobileSearchController,
+                            mobileSearchFocusNode:
+                                _mobileSearchFocusNode,
+                            onMobileSearchOpen: _openMobileSearch,
+                            onMobileSearchClearOrClose:
+                                _clearOrCloseMobileSearch,
+                            topInset: topInset,
+                            sidebarCollapsed: compact
+                                ? _compactRailCollapsed
+                                : controller
+                                    .settings.desktopSidebarCollapsed,
+                            showSidebarToggle: !compact || useRail,
+                            onSidebarToggle: () {
+                              if (compact) {
+                                setState(() {
+                                  _compactRailCollapsed =
+                                      !_compactRailCollapsed;
+                                });
+                              } else {
+                                controller.setDesktopSidebarCollapsed(
+                                  !controller
+                                      .settings.desktopSidebarCollapsed,
+                                );
+                              }
+                            },
+                            showMenuButton: compact && useDrawer,
+                            onMenuPressed: () =>
+                                _scaffoldKey.currentState?.openDrawer(),
+                            settingsSubPageTitle: _settingsSubPageTitle,
+                            onSettingsBack: _showSettingsCategories,
+                          ),
+                          workspace: showPhoneBottomNavigation
+                              ? _buildPhonePagedWorkspace()
+                              : FluidAnimatedSwitcher(
+                                  slideOffset: Offset(compact ? 0.045 : 0.025, 0),
+                                  child: KeyedSubtree(
+                                    key: ValueKey<String>(layout.transitionSignature),
+                                    child: _buildBody(layout),
                                   ),
                                 ),
-                              ),
-                          ],
                         ),
                       ),
                     ),
@@ -907,24 +630,6 @@ class _ReaderHomeState extends State<ReaderHome> {
         );
       },
     );
-  }
-
-  bool _useDrawer(double width) {
-    if (width >= 980) {
-      return false;
-    }
-    switch (controller.settings.mobileSidebarMode) {
-      case MobileSidebarMode.drawer:
-        return true;
-      case MobileSidebarMode.rail:
-        return false;
-      case MobileSidebarMode.adaptive:
-        return width < 720;
-    }
-  }
-
-  bool _usePhoneBottomNavigation(BoxConstraints constraints) {
-    return _isNativeMobilePlatform && constraints.maxWidth < 600;
   }
 
   bool get _canUseMobileSearch {
@@ -1000,493 +705,84 @@ class _ReaderHomeState extends State<ReaderHome> {
     );
   }
 
-  bool _usePortraitMobileHome(
-    BuildContext context,
-    BoxConstraints constraints,
-  ) {
-    if (!_isNativeMobilePlatform || constraints.maxWidth >= 980) {
-      return false;
-    }
-    return MediaQuery.orientationOf(context) == Orientation.portrait;
-  }
-
-  bool _useCompactMultiPaneWorkspace() {
-    return controller.settings.mobileWorkspaceMode ==
-            MobileWorkspaceMode.multiPane &&
-        (controller.currentRoute == AppRouteId.allArticles ||
-            controller.currentRoute == AppRouteId.bookmarks);
-  }
-
-  bool _useDesktopFocusedReader() {
-    return controller.settings.desktopWorkspaceMode ==
-            DesktopWorkspaceMode.focusedReader &&
-        (controller.currentRoute == AppRouteId.allArticles ||
-            controller.currentRoute == AppRouteId.bookmarks ||
-            controller.currentRoute == AppRouteId.readerDetail);
-  }
-
-  Widget _buildBody(
-    BuildContext context, {
-    required bool compact,
-    required bool mobileRestyled,
-  }) {
-    final bool useCompactMultiPane = compact && _useCompactMultiPaneWorkspace();
-    final bool useDesktopFocusedReader = !compact && _useDesktopFocusedReader();
-
-    switch (controller.currentRoute) {
+  Widget _buildBody(ReaderLayout layout) {
+    switch (layout.route) {
       case AppRouteId.discoverAddSource:
         return AddSourceView(controller: controller);
       case AppRouteId.settings:
-        return SettingsView(
-          key: _settingsKey,
-          controller: controller,
-          onSubPageChanged: (String? title) {
-            setState(() {
-              _settingsSubPageTitle = title;
-            });
-          },
-        );
+        return _settingsPage();
       case AppRouteId.readerDetail:
-        if (compact) {
-          return _buildCompactWorkspace(mobileRestyled: mobileRestyled);
-        }
-        if (useDesktopFocusedReader) {
+        if (!layout.compact) {
           return ArticleReaderPanel(
             controller: controller,
             compact: false,
             onBack: controller.closeReaderRoute,
           );
         }
-        return ArticleReaderPanel(
-          controller: controller,
-          compact: compact,
-          onBack: controller.closeReaderRoute,
-        );
       case AppRouteId.allArticles:
       case AppRouteId.sources:
       case AppRouteId.sourceDetail:
       case AppRouteId.bookmarks:
-        if (!compact) {
-          return useDesktopFocusedReader
-              ? _buildDesktopFocusedWorkspace()
-              : _buildDesktopWorkspace();
+        if (!layout.compact) {
+          return DesktopWorkspace(
+            controller: controller,
+            focusedReader: layout.focusedReader,
+            focusMode: _desktopReaderFocusMode,
+            onToggleFocusMode: _toggleReaderFocus,
+          );
         }
-        return useCompactMultiPane
-            ? _buildCompactMultiPaneWorkspace()
-            : _buildCompactWorkspace(mobileRestyled: mobileRestyled);
+        if (layout.multiPane) {
+          return CompactMultiPaneWorkspace(controller: controller);
+        }
     }
-  }
-
-  String _bodyTransitionSignature({
-    required bool compact,
-    required bool mobileRestyled,
-  }) {
-    final String layoutMode = compact
-        ? controller.settings.mobileWorkspaceMode.name
-        : controller.settings.desktopWorkspaceMode.name;
-    final bool compactReaderWorkspace = compact &&
-        controller.settings.mobileWorkspaceMode ==
-            MobileWorkspaceMode.singlePane &&
-        (controller.currentRoute == AppRouteId.allArticles ||
-            controller.currentRoute == AppRouteId.readerDetail);
-    final String route = compactReaderWorkspace
-        ? 'compact_reader_workspace'
-        : controller.currentRoute.storageValue;
-    return <String>[
-      route,
-      compact ? 'compact' : 'desktop',
-      mobileRestyled ? 'mobile_portrait' : 'regular',
-      layoutMode,
-    ].join('|');
-  }
-
-  Widget _buildDesktopWorkspace() {
-    if (controller.isFirstLaunchEmptyLibrary &&
-        controller.currentRoute == AppRouteId.allArticles) {
-      return WorkspacePane(
-        child: OnboardingWelcomePanel(
-          controller: controller,
-          compact: false,
-        ),
-      );
-    }
-    final bool focusMode =
-        _desktopReaderFocusMode && controller.selectedArticle != null;
-    return Row(
-      children: <Widget>[
-        ClipRect(
-          child: AnimatedContainer(
-            duration: kFluidMotionDuration,
-            curve: kFluidMotionCurve,
-            width: focusMode ? 0 : 248,
-            child: OverflowBox(
-              alignment: Alignment.topLeft,
-              minWidth: 248,
-              maxWidth: 248,
-              child: AnimatedOpacity(
-                opacity: focusMode ? 0 : 1,
-                duration: kFluidMotionFastDuration,
-                curve: kFluidMotionCurve,
-                child: IgnorePointer(
-                  ignoring: focusMode,
-                  child: WorkspacePane(
-                    showTrailingDivider: true,
-                    child: SourcePanel(controller: controller, compact: false),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        ClipRect(
-          child: AnimatedContainer(
-            duration: _resizingListPane ? Duration.zero : kFluidMotionDuration,
-            curve: kFluidMotionCurve,
-            width: focusMode ? 0 : controller.articleListPaneWidth,
-            child: OverflowBox(
-              alignment: Alignment.topLeft,
-              minWidth: controller.articleListPaneWidth,
-              maxWidth: controller.articleListPaneWidth,
-              child: AnimatedOpacity(
-                opacity: focusMode ? 0 : 1,
-                duration: kFluidMotionFastDuration,
-                curve: kFluidMotionCurve,
-                child: IgnorePointer(
-                  ignoring: focusMode,
-                  child: WorkspacePane(
-                    showTrailingDivider: true,
-                    child:
-                        ArticleListPanel(controller: controller, compact: false),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        if (!focusMode)
-          MouseRegion(
-            cursor: SystemMouseCursors.resizeColumn,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onHorizontalDragStart: (_) {
-                setState(() {
-                  _resizingListPane = true;
-                });
-              },
-              onHorizontalDragUpdate: (DragUpdateDetails details) {
-                controller.setArticleListPaneWidth(
-                  controller.articleListPaneWidth + details.delta.dx,
-                );
-              },
-              onHorizontalDragEnd: (_) {
-                setState(() {
-                  _resizingListPane = false;
-                });
-              },
-              onHorizontalDragCancel: () {
-                setState(() {
-                  _resizingListPane = false;
-                });
-              },
-              child: const SizedBox(
-                width: 10,
-                child: Center(child: ResizeHandle()),
-              ),
-            ),
-          ),
-        Expanded(
-          child: WorkspacePane(
-            child: ArticleReaderPanel(
-              controller: controller,
-              compact: false,
-              focusMode: focusMode,
-              onToggleFocusMode: () {
-                setState(() {
-                  _desktopReaderFocusMode = !_desktopReaderFocusMode;
-                });
-              },
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDesktopFocusedWorkspace() {
-    if (controller.isFirstLaunchEmptyLibrary &&
-        controller.currentRoute == AppRouteId.allArticles) {
-      return WorkspacePane(
-        child: OnboardingWelcomePanel(
-          controller: controller,
-          compact: false,
-        ),
-      );
-    }
-    return Row(
-      children: <Widget>[
-        SizedBox(
-          width: 248,
-          child: WorkspacePane(
-            showTrailingDivider: true,
-            child: SourcePanel(controller: controller, compact: false),
-          ),
-        ),
-        Expanded(
-          child: WorkspacePane(
-            child: ArticleListPanel(controller: controller, compact: false),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCompactWorkspace({required bool mobileRestyled}) {
-    if (controller.currentRoute == AppRouteId.allArticles ||
-        controller.currentRoute == AppRouteId.readerDetail) {
-      if (_showMobileSearchResults &&
-          controller.currentRoute == AppRouteId.allArticles) {
-        return _MobileSearchResultsPanel(
-          controller: controller,
-          results: _mobileSearchResultsForCurrentPage(),
-          entries: _mobileSearchEntriesForCurrentPage(),
-          query: _mobileSearchController.text,
-          scrollController: _mobileSearchResultsController,
-          onSourceSelected: _openSearchSource,
-          onArticleSelected: _openSearchArticle,
-        );
-      }
-      // Keep the compact home list alive while the reader opens on top of it,
-      // so Android back can return to the exact previous scroll position.
-      return _CompactReaderDeck(
-        showReader:
-            controller.compactReaderOpen && controller.selectedArticle != null,
-        list: ArticleListPanel(
-          controller: controller,
-          compact: true,
-          animateEntrance: false,
-          mobileRestyled: mobileRestyled,
-          scrollController: _compactHomeListController,
-          topContent: CompactSourceFilterHeader(
-            controller: controller,
-            mobileRestyled: mobileRestyled,
-            expanded: _compactFilterExpanded,
-            onExpandedChanged: (bool value) {
-              setState(() {
-                _compactFilterExpanded = value;
-              });
-            },
-          ),
-        ),
-        reader: ArticleReaderPanel(
-          controller: controller,
-          compact: true,
-          // Keep the deck slide as the main page motion, but still allow the
-          // reader body itself to replay its light entrance so opening an
-          // article doesn't feel like an instant hard swap.
-          animateEntrance: true,
-          onBack: controller.closeCompactReader,
-        ),
-      );
-    }
-    if (controller.currentRoute == AppRouteId.bookmarks) {
-      if (_showMobileSearchResults) {
-        return _MobileSearchResultsPanel(
-          controller: controller,
-          results: _mobileSearchResultsForCurrentPage(),
-          entries: _mobileSearchEntriesForCurrentPage(),
-          query: _mobileSearchController.text,
-          scrollController: _mobileSearchResultsController,
-          onSourceSelected: _openSearchSource,
-          onArticleSelected: _openSearchArticle,
-        );
-      }
-      return ArticleListPanel(
-        controller: controller,
-        compact: true,
-        mobileRestyled: mobileRestyled,
-        topContent: mobileRestyled
-            ? CompactBookmarkFilterHeader(controller: controller)
-            : null,
-        scrollController: _compactBookmarksListController,
-      );
-    }
-    return ArticleListPanel(
+    return CompactWorkspace(
       controller: controller,
-      compact: true,
-      mobileRestyled: mobileRestyled,
+      homeScroll: _compactHomeListController,
+      bookmarksScroll: _compactBookmarksListController,
+      filterExpanded: _compactFilterExpanded,
+      onFilterChanged: _setFilterExpanded,
+      searchResults: _mobileResultsPanel(),
+      mobileRestyled: layout.mobileRestyled,
     );
   }
 
-  Widget _buildPhonePagedWorkspace({required bool mobileRestyled}) {
+  Widget _settingsPage() => SettingsView(
+    key: _settingsKey,
+    controller: controller,
+    onSubPageChanged: (title) => setState(() => _settingsSubPageTitle = title),
+  );
+
+  void _setFilterExpanded(bool expanded) {
+    setState(() => _compactFilterExpanded = expanded);
+  }
+
+  Widget? _mobileResultsPanel() {
+    if (!_showMobileSearchResults || !_canUseMobileSearch) return null;
+    return _MobileSearchResultsPanel(
+      controller: controller,
+      results: _mobileSearchResultsForCurrentPage(),
+      entries: _mobileSearchEntriesForCurrentPage(),
+      query: _mobileSearchController.text,
+      scrollController: _mobileSearchResultsController,
+      onSourceSelected: _openSearchSource,
+      onArticleSelected: _openSearchArticle,
+    );
+  }
+
+  Widget _buildPhonePagedWorkspace() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _syncPhonePageWithRoute();
-      }
+      if (mounted) _syncPhonePageWithRoute();
     });
-
-    return PageView(
-      controller: _phonePageController,
-      physics: const PageScrollPhysics(parent: BouncingScrollPhysics()),
-      onPageChanged: _handlePhonePageChanged,
-      children: <Widget>[
-        _KeepAlivePhonePage(
-          child: _buildPhoneHomePage(mobileRestyled: mobileRestyled),
-        ),
-        _KeepAlivePhonePage(
-          child: _buildPhoneBookmarksPage(mobileRestyled: mobileRestyled),
-        ),
-        _KeepAlivePhonePage(
-          child: AddSourceView(controller: controller),
-        ),
-        _KeepAlivePhonePage(
-          child: SettingsView(
-            key: _settingsKey,
-            controller: controller,
-            onSubPageChanged: (String? title) {
-              setState(() {
-                _settingsSubPageTitle = title;
-              });
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPhoneHomePage({required bool mobileRestyled}) {
-    if (_showMobileSearchResults &&
-        controller.currentRoute == AppRouteId.allArticles) {
-      return _MobileSearchResultsPanel(
-        controller: controller,
-        results: _mobileSearchResultsForCurrentPage(),
-        entries: _mobileSearchEntriesForCurrentPage(),
-        query: _mobileSearchController.text,
-        scrollController: _mobileSearchResultsController,
-        onSourceSelected: _openSearchSource,
-        onArticleSelected: _openSearchArticle,
-      );
-    }
-
-    return _CompactReaderDeck(
-      showReader: false,
-      list: ArticleListPanel(
-        controller: controller,
-        compact: true,
-        mobileRestyled: mobileRestyled,
-        scrollController: _compactHomeListController,
-        routeOverride: AppRouteId.allArticles,
-        articlesOverride: controller.visibleArticlesForRoute(AppRouteId.allArticles),
-        routeTitleOverride: context.strings.routeTitle(AppRouteId.allArticles),
-        topContent: CompactSourceFilterHeader(
-          controller: controller,
-          mobileRestyled: mobileRestyled,
-          expanded: _compactFilterExpanded,
-          onExpandedChanged: (bool value) {
-            setState(() {
-              _compactFilterExpanded = value;
-            });
-          },
-        ),
-      ),
-      reader: const SizedBox.shrink(),
-    );
-  }
-
-  Widget _buildPhoneBookmarksPage({required bool mobileRestyled}) {
-    if (_showMobileSearchResults &&
-        controller.currentRoute == AppRouteId.bookmarks) {
-      return _MobileSearchResultsPanel(
-        controller: controller,
-        results: _mobileSearchResultsForCurrentPage(),
-        entries: _mobileSearchEntriesForCurrentPage(),
-        query: _mobileSearchController.text,
-        scrollController: _mobileSearchResultsController,
-        onSourceSelected: _openSearchSource,
-        onArticleSelected: _openSearchArticle,
-      );
-    }
-
-    return ArticleListPanel(
+    return PhoneWorkspace(
       controller: controller,
-      compact: true,
-      mobileRestyled: mobileRestyled,
-      routeOverride: AppRouteId.bookmarks,
-      articlesOverride: controller.visibleArticlesForRoute(AppRouteId.bookmarks),
-      routeTitleOverride: context.strings.routeTitle(
-        AppRouteId.bookmarks,
-        bookmarkFilter: controller.bookmarkFilter,
-      ),
-      topContent: mobileRestyled
-          ? CompactBookmarkFilterHeader(controller: controller)
-          : null,
-      scrollController: _compactBookmarksListController,
-    );
-  }
-
-  Widget _buildCompactMultiPaneWorkspace() {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        const double leftPaneWidth = 248;
-        const double resizeHandleWidth = 10;
-        const double minimumReaderPaneWidth = 420;
-        final double minimumWorkspaceWidth = leftPaneWidth +
-            controller.articleListPaneWidth +
-            resizeHandleWidth +
-            minimumReaderPaneWidth;
-        final double workspaceWidth =
-            constraints.maxWidth < minimumWorkspaceWidth
-                ? minimumWorkspaceWidth
-                : constraints.maxWidth;
-
-        // Reuse the desktop workspace as-is, but wrap it in a horizontal
-        // canvas so mobile users can opt into the same multi-pane workflow
-        // without introducing a second implementation to maintain.
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: workspaceWidth,
-            child: Row(
-              children: <Widget>[
-                SizedBox(
-                  width: leftPaneWidth,
-                  child: WorkspacePane(
-                    showTrailingDivider: true,
-                    child: SourcePanel(controller: controller, compact: false),
-                  ),
-                ),
-                SizedBox(
-                  width: controller.articleListPaneWidth,
-                  child: WorkspacePane(
-                    showTrailingDivider: true,
-                    child: ArticleListPanel(
-                        controller: controller, compact: false),
-                  ),
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragUpdate: (DragUpdateDetails details) {
-                    controller.setArticleListPaneWidth(
-                      controller.articleListPaneWidth + details.delta.dx,
-                    );
-                  },
-                  child: const SizedBox(
-                    width: resizeHandleWidth,
-                    child: Center(child: ResizeHandle()),
-                  ),
-                ),
-                Expanded(
-                  child: WorkspacePane(
-                    child: ArticleReaderPanel(
-                      controller: controller,
-                      compact: false,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      homeScroll: _compactHomeListController,
+      bookmarksScroll: _compactBookmarksListController,
+      filterExpanded: _compactFilterExpanded,
+      onFilterChanged: _setFilterExpanded,
+      searchResults: _mobileResultsPanel(),
+      pageController: _phonePageController,
+      onPageChanged: _handlePhonePageChanged,
+      settingsPage: _settingsPage(),
     );
   }
 
@@ -1595,112 +891,6 @@ class _ReaderHomeState extends State<ReaderHome> {
 
 class _FocusSearchIntent extends Intent {
   const _FocusSearchIntent();
-}
-
-class _CompactReaderDeck extends StatelessWidget {
-  const _CompactReaderDeck({
-    required this.showReader,
-    required this.list,
-    required this.reader,
-  });
-
-  final bool showReader;
-  final Widget list;
-  final Widget reader;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool disableAnimations =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final Duration duration =
-        disableAnimations ? Duration.zero : kFluidMotionDuration;
-
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(
-          child: AnimatedSlide(
-            duration: duration,
-            curve: kFluidMotionCurve,
-            offset: showReader ? const Offset(-0.16, 0) : Offset.zero,
-            child: AnimatedOpacity(
-              duration: duration,
-              curve: kFluidMotionCurve,
-              opacity: showReader ? 0.6 : 1.0,
-              child: IgnorePointer(
-                ignoring: showReader,
-                child: TickerMode(
-                  enabled: !showReader,
-                  child: list,
-                ),
-              ),
-            ),
-          ),
-        ),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: AnimatedContainer(
-              duration: duration,
-              curve: kFluidMotionCurve,
-              color: showReader
-                  ? Colors.black.withValues(alpha: 0.16)
-                  : Colors.transparent,
-            ),
-          ),
-        ),
-        Positioned.fill(
-          child: IgnorePointer(
-            ignoring: !showReader,
-            child: AnimatedSlide(
-              duration: duration,
-              curve: kFluidMotionCurve,
-              offset: showReader ? Offset.zero : const Offset(1.02, 0),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: _mobilePageBackgroundOf(context),
-                  boxShadow: <BoxShadow>[
-                    if (showReader)
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.16),
-                        blurRadius: 24,
-                        spreadRadius: -2,
-                        offset: const Offset(-6, 0),
-                      ),
-                  ],
-                ),
-                child: TickerMode(
-                  enabled: showReader,
-                  child: reader,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _KeepAlivePhonePage extends StatefulWidget {
-  const _KeepAlivePhonePage({
-    required this.child,
-  });
-
-  final Widget child;
-
-  @override
-  State<_KeepAlivePhonePage> createState() => _KeepAlivePhonePageState();
-}
-
-class _KeepAlivePhonePageState extends State<_KeepAlivePhonePage>
-    with AutomaticKeepAliveClientMixin<_KeepAlivePhonePage> {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
-  }
 }
 
 class _ShellHeader extends StatelessWidget {
