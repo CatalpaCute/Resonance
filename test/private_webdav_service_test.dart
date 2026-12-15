@@ -62,6 +62,17 @@ void main() {
       );
     });
 
+    test('missing content snapshots fail without synthesizing empty data', () async {
+      const identityCode = 'AbCd1234EfGh56';
+      final missing = isA<CloudServiceException>().having(
+        (error) => error.kind,
+        'kind',
+        CloudServiceErrorKind.notFound,
+      );
+      await expectLater(contentService.downloadFeeds(identityCode), throwsA(missing));
+      await expectLater(contentService.downloadArticles(identityCode), throwsA(missing));
+    });
+
     test('uploads and downloads feeds, articles, and avatar', () async {
       const String identityCode = 'AbCd1234EfGh56';
       final Map<String, dynamic> feedsPayload = buildPrivateCloudFeedsPayload(
