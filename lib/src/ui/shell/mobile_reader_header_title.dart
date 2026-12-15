@@ -45,17 +45,19 @@ class MobileReaderHeaderTitle extends StatelessWidget {
                   height: 1.15,
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                '${strings.appName} @ $sourceTitle',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: palette.secondaryText,
-                  fontWeight: FontWeight.w500,
-                  height: 1.1,
+              if (MediaQuery.textScalerOf(context).scale(18) <= 23) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  '${strings.appName} @ $sourceTitle',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.secondaryText,
+                    fontWeight: FontWeight.w500,
+                    height: 1.1,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

@@ -954,10 +954,95 @@ class _ShellHeader extends StatelessWidget {
     final bool compactSettings = compact &&
         controller.currentRoute == AppRouteId.settings &&
         settingsSubPageTitle != null;
+    final bool disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final Duration motionDuration =
+        disableAnimations ? Duration.zero : shellMotionDuration;
     final double headerHeight = compact
         ? (MediaQuery.textScalerOf(context).scale(18) * 1.5 + 8)
             .clamp(48.0, double.infinity)
         : 40;
+
+    final Widget headerContent = compact
+        ? _buildCompactHeaderRow(
+            context,
+            strings: strings,
+            selectedArticle: selectedArticle,
+            compactReading: compactReading,
+            compactSettings: compactSettings,
+            motionDuration: motionDuration,
+          )
+        : Row(
+            children: <Widget>[
+              const SizedBox(width: 12),
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Row(
+                  children: <Widget>[
+                    const BrandMark(compact: false),
+                    if (showSidebarToggle) ...<Widget>[
+                      const SizedBox(width: 10),
+                      HeaderSidebarToggle(
+                        collapsed: sidebarCollapsed,
+                        onTap: onSidebarToggle,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: <Widget>[
+                    Positioned.fill(
+                      child: DragToMoveArea(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            children: <Widget>[
+                              Text(
+                                strings.appName,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleSmall
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                              const SizedBox(width: 16),
+                              Flexible(
+                                child: Text(
+                                  controller.currentRouteTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        color: palette.secondaryText,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    _DesktopSearchField(
+                      controller: controller,
+                      hintText: strings.searchArticlesOrSources,
+                      focusNode: searchFocusNode,
+                      resultsForQuery: desktopSearchResultsForQuery,
+                    ),
+                  ],
+                ),
+              ),
+              if (_useWindowsWindowChrome)
+                WindowActions(brightness: Theme.of(context).brightness)
+              else
+                const SizedBox(width: 10),
+            ],
+          );
 
     final Widget header = Container(
       height: headerHeight + topInset,
@@ -996,207 +1081,19 @@ class _ShellHeader extends StatelessWidget {
       child: Stack(
         children: <Widget>[
           AnimatedSlide(
-            duration: shellMotionDuration,
+            duration: motionDuration,
             curve: shellMotionCurve,
             offset: compact && mobileSearchActive && mobileSearchEnabled
                 ? const Offset(-0.08, 0)
                 : Offset.zero,
             child: AnimatedOpacity(
-              duration: shellMotionDuration,
+              duration: motionDuration,
               curve: shellMotionCurve,
               opacity:
                   compact && mobileSearchActive && mobileSearchEnabled ? 0 : 1,
               child: IgnorePointer(
                 ignoring: compact && mobileSearchActive && mobileSearchEnabled,
-                child: Row(
-                  children: <Widget>[
-                    if (compact)
-                      Padding(
-                        padding: EdgeInsets.only(
-                          left: mobileRestyled ? 10 : 8,
-                          right: mobileRestyled ? 6 : 4,
-                        ),
-                        // Keep the compact leading slot aligned with the older,
-                        // more stable layout so non-reader pages don't shift the
-                        // brand mark or title baseline unexpectedly.
-                        child: compactReading || compactSettings
-                            ? IconButton(
-                                onPressed: compactReading
-                                    ? controller.closeCompactReader
-                                    : onSettingsBack,
-                                icon: const Icon(Icons.arrow_back_rounded),
-                                splashRadius: 18,
-                                tooltip: MaterialLocalizations.of(context)
-                                    .backButtonTooltip,
-                              )
-                            : showSidebarToggle
-                                ? HeaderSidebarToggle(
-                                    collapsed: sidebarCollapsed,
-                                    onTap: onSidebarToggle,
-                                  )
-                                : showMenuButton
-                                    ? IconButton(
-                                        onPressed: onMenuPressed,
-                                        icon: const Icon(Icons.menu_rounded),
-                                        splashRadius: 18,
-                                        tooltip: strings.subscriptionManagement,
-                                      )
-                                    : SizedBox(width: mobileRestyled ? 6 : 4),
-                      )
-                    else
-                      const SizedBox(width: 12),
-                    if (!compact)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: Row(
-                          children: <Widget>[
-                            const BrandMark(compact: false),
-                            if (showSidebarToggle) ...<Widget>[
-                              const SizedBox(width: 10),
-                              HeaderSidebarToggle(
-                                collapsed: sidebarCollapsed,
-                                onTap: onSidebarToggle,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    Expanded(
-                      child: compact
-                          ? AnimatedSwitcher(
-                              duration: shellMotionDuration,
-                              switchInCurve: shellMotionCurve,
-                              switchOutCurve: shellMotionCurve,
-                              transitionBuilder:
-                                  (Widget child, Animation<double> anim) {
-                                return FadeTransition(
-                                  opacity: anim,
-                                  child: SlideTransition(
-                                    position: Tween<Offset>(
-                                      begin: const Offset(0, 0.15),
-                                      end: Offset.zero,
-                                    ).animate(anim),
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              child: compactReading
-                                  ? MobileReaderHeaderTitle(
-                                      key: const ValueKey<String>(
-                                        'mobile-reader',
-                                      ),
-                                      title: selectedArticle.title,
-                                      sourceTitle: controller.sourceTitleForArticle(selectedArticle),
-                                      iconUrl: controller.sourceIconForArticle(selectedArticle),
-                                      strings: strings,
-                                      mobileRestyled: mobileRestyled,
-                                    )
-                                  : compactSettings
-                                      ? MobileHeaderTitle(
-                                          key: const ValueKey<String>(
-                                            'mobile-settings',
-                                          ),
-                                          title: settingsSubPageTitle ?? controller.currentRouteTitle,
-                                          strings: strings,
-                                          mobileRestyled: mobileRestyled,
-                                          leading: _MobileSearchBrandTrigger(
-                                            enabled: false,
-                                            onOpen: null,
-                                            child: BrandMark(compact: true, mobileRestyled: mobileRestyled),
-                                          ),
-                                        )
-                                      : MobileHeaderTitle(
-                                          key: const ValueKey<String>(
-                                            'mobile-title',
-                                          ),
-                                          title: controller.currentRouteTitle,
-                                          strings: strings,
-                                          mobileRestyled: mobileRestyled,
-                                          leading: _MobileSearchBrandTrigger(
-                                            enabled: mobileSearchEnabled,
-                                            onOpen: onMobileSearchOpen,
-                                            child: BrandMark(compact: true, mobileRestyled: mobileRestyled),
-                                          ),
-                                        ),
-                            )
-                          : Stack(
-                              alignment: Alignment.center,
-                              children: <Widget>[
-                                Positioned.fill(
-                                  child: DragToMoveArea(
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Row(
-                                        children: <Widget>[
-                                          Text(
-                                            strings.appName,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleSmall
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                          ),
-                                          const SizedBox(width: 16),
-                                          Flexible(
-                                            child: Text(
-                                              controller.currentRouteTitle,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall
-                                                  ?.copyWith(
-                                                    color:
-                                                        palette.secondaryText,
-                                                  ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                _DesktopSearchField(
-                                  controller: controller,
-                                  hintText: strings.searchArticlesOrSources,
-                                  focusNode: searchFocusNode,
-                                  resultsForQuery: desktopSearchResultsForQuery,
-                                ),
-                              ],
-                            ),
-                    ),
-                    if (compact && !compactReading)
-                      AnimatedSwitcher(
-                        duration: shellMotionDuration,
-                        switchInCurve: shellMotionCurve,
-                        switchOutCurve: shellMotionCurve,
-                        child: mobileSearchActive && mobileSearchEnabled
-                            ? const SizedBox(
-                                key: ValueKey<String>(
-                                  'mobile-search-stat-hidden',
-                                ),
-                                width: 12,
-                              )
-                            : Padding(
-                                key: const ValueKey<String>('mobile-stat'),
-                                padding: EdgeInsets.only(
-                                  right: mobileRestyled ? 12 : 10,
-                                ),
-                                child: CompactStat(
-                                  mobileRestyled: mobileRestyled,
-                                  count: controller.totalUnreadCount,
-                                ),
-                              ),
-                      )
-                    else if (compact && compactReading)
-                      const SizedBox(width: 12),
-                    if (_useWindowsWindowChrome && !compact)
-                      WindowActions(brightness: Theme.of(context).brightness)
-                    else if (!compact)
-                      const SizedBox(width: 10),
-                  ],
-                ),
+                child: headerContent,
               ),
             ),
           ),
@@ -1205,12 +1102,12 @@ class _ShellHeader extends StatelessWidget {
               child: IgnorePointer(
                 ignoring: !mobileSearchActive,
                 child: AnimatedSlide(
-                  duration: shellMotionDuration,
+                  duration: motionDuration,
                   curve: shellMotionCurve,
                   offset:
                       mobileSearchActive ? Offset.zero : const Offset(0.08, 0),
                   child: AnimatedOpacity(
-                    duration: shellMotionDuration,
+                    duration: motionDuration,
                     curve: shellMotionCurve,
                     opacity: mobileSearchActive ? 1 : 0,
                     child: Padding(
@@ -1242,6 +1139,246 @@ class _ShellHeader extends StatelessWidget {
       );
     }
     return header;
+  }
+
+  Widget _buildCompactHeaderRow(
+    BuildContext context, {
+    required AppStrings strings,
+    required Article? selectedArticle,
+    required bool compactReading,
+    required bool compactSettings,
+    required Duration motionDuration,
+  }) {
+    const ValueKey<String> browseBarKey = ValueKey<String>('compact-bar-browse');
+    const ValueKey<String> settingsBarKey =
+        ValueKey<String>('compact-bar-settings');
+    const ValueKey<String> readerBarKey = ValueKey<String>('compact-bar-reader');
+
+    final ValueKey<String> activeBarKey = compactReading
+        ? readerBarKey
+        : compactSettings
+            ? settingsBarKey
+            : browseBarKey;
+
+    final EdgeInsets leadingPadding = EdgeInsets.only(
+      left: mobileRestyled ? 10 : 8,
+      right: mobileRestyled ? 6 : 4,
+    );
+
+    Widget buildCompactIconButton({
+      required VoidCallback? onPressed,
+      required IconData icon,
+      required String tooltip,
+    }) {
+      return IconButton(
+        onPressed: onPressed,
+        icon: Icon(icon),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        visualDensity: VisualDensity.compact,
+        splashRadius: 18,
+        tooltip: tooltip,
+      );
+    }
+
+    final Widget activeBar;
+    if (compactReading && selectedArticle != null) {
+      final ValueKey<String> readerTitleKey = ValueKey<String>(
+        'mobile-reader-${selectedArticle.id}',
+      );
+      activeBar = Row(
+        key: readerBarKey,
+        children: <Widget>[
+          Padding(
+            padding: leadingPadding,
+            child: buildCompactIconButton(
+              onPressed: controller.closeCompactReader,
+              icon: Icons.arrow_back_rounded,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            ),
+          ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: motionDuration,
+              reverseDuration: motionDuration,
+              switchInCurve: Curves.linear,
+              switchOutCurve: Curves.linear,
+              layoutBuilder: (
+                Widget? currentChild,
+                List<Widget> previousChildren,
+              ) {
+                return Stack(
+                  alignment: Alignment.centerLeft,
+                  clipBehavior: Clip.hardEdge,
+                  children: <Widget>[
+                    ...previousChildren,
+                    ?currentChild,
+                  ],
+                );
+              },
+              transitionBuilder: (Widget child, Animation<double> anim) {
+                final bool isIncoming = child.key == readerTitleKey;
+                final Animation<double> opacity = CurvedAnimation(
+                  parent: anim,
+                  curve: isIncoming
+                      ? const Interval(0.25, 1.0, curve: Curves.easeOutCubic)
+                      : const Interval(0.55, 1.0, curve: Curves.easeOut),
+                );
+                final Animation<Offset> slide = Tween<Offset>(
+                  begin: isIncoming
+                      ? const Offset(0.04, 0)
+                      : const Offset(-0.04, 0),
+                  end: Offset.zero,
+                ).animate(
+                  CurvedAnimation(parent: anim, curve: shellMotionCurve),
+                );
+                return IgnorePointer(
+                  ignoring: !isIncoming,
+                  child: FadeTransition(
+                    opacity: opacity,
+                    child: SlideTransition(position: slide, child: child),
+                  ),
+                );
+              },
+              child: MobileReaderHeaderTitle(
+                key: readerTitleKey,
+                title: selectedArticle.title,
+                sourceTitle: controller.sourceTitleForArticle(selectedArticle),
+                iconUrl: controller.sourceIconForArticle(selectedArticle),
+                strings: strings,
+                mobileRestyled: mobileRestyled,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+        ],
+      );
+    } else if (compactSettings) {
+      activeBar = Row(
+        key: settingsBarKey,
+        children: <Widget>[
+          Padding(
+            padding: leadingPadding,
+            child: buildCompactIconButton(
+              onPressed: onSettingsBack,
+              icon: Icons.arrow_back_rounded,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            ),
+          ),
+          Expanded(
+            child: MobileHeaderTitle(
+              key: const ValueKey<String>('mobile-settings'),
+              title: settingsSubPageTitle ?? controller.currentRouteTitle,
+              strings: strings,
+              mobileRestyled: mobileRestyled,
+              leading: _MobileSearchBrandTrigger(
+                enabled: false,
+                onOpen: null,
+                child: BrandMark(compact: true, mobileRestyled: mobileRestyled),
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.only(right: mobileRestyled ? 12 : 10),
+            child: CompactStat(
+              mobileRestyled: mobileRestyled,
+              count: controller.totalUnreadCount,
+            ),
+          ),
+        ],
+      );
+    } else {
+      activeBar = Row(
+        key: browseBarKey,
+        children: <Widget>[
+          Padding(
+            padding: leadingPadding,
+            child: showSidebarToggle
+                ? HeaderSidebarToggle(
+                    collapsed: sidebarCollapsed,
+                    onTap: onSidebarToggle,
+                  )
+                : showMenuButton
+                    ? buildCompactIconButton(
+                        onPressed: onMenuPressed,
+                        icon: Icons.menu_rounded,
+                        tooltip: strings.subscriptionManagement,
+                      )
+                    : SizedBox(width: mobileRestyled ? 6 : 4),
+          ),
+          Expanded(
+            child: MobileHeaderTitle(
+              key: const ValueKey<String>('mobile-title'),
+              title: controller.currentRouteTitle,
+              strings: strings,
+              mobileRestyled: mobileRestyled,
+              leading: _MobileSearchBrandTrigger(
+                enabled: mobileSearchEnabled,
+                onOpen: onMobileSearchOpen,
+                child: BrandMark(compact: true, mobileRestyled: mobileRestyled),
+              ),
+            ),
+          ),
+          AnimatedSwitcher(
+            duration: motionDuration,
+            switchInCurve: shellMotionCurve,
+            switchOutCurve: shellMotionCurve,
+            child: mobileSearchActive && mobileSearchEnabled
+                ? const SizedBox(
+                    key: ValueKey<String>('mobile-search-stat-hidden'),
+                    width: 12,
+                  )
+                : Padding(
+                    key: const ValueKey<String>('mobile-stat'),
+                    padding: EdgeInsets.only(right: mobileRestyled ? 12 : 10),
+                    child: CompactStat(
+                      mobileRestyled: mobileRestyled,
+                      count: controller.totalUnreadCount,
+                    ),
+                  ),
+          ),
+        ],
+      );
+    }
+
+    return AnimatedSwitcher(
+      duration: motionDuration,
+      reverseDuration: motionDuration,
+      switchInCurve: Curves.linear,
+      switchOutCurve: Curves.linear,
+      layoutBuilder: (Widget? currentChild, List<Widget> previousChildren) {
+        return Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.hardEdge,
+          children: <Widget>[
+            ...previousChildren,
+            ?currentChild,
+          ],
+        );
+      },
+      transitionBuilder: (Widget child, Animation<double> anim) {
+        final bool isIncoming = child.key == activeBarKey;
+        final bool isBrowse = child.key == browseBarKey;
+        final Animation<double> opacity = CurvedAnimation(
+          parent: anim,
+          curve: isIncoming
+              ? const Interval(0.25, 1.0, curve: Curves.easeOutCubic)
+              : const Interval(0.55, 1.0, curve: Curves.easeOut),
+        );
+        final Animation<Offset> slide = Tween<Offset>(
+          begin: isBrowse ? const Offset(-0.06, 0) : const Offset(0.08, 0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: anim, curve: shellMotionCurve));
+        return IgnorePointer(
+          ignoring: !isIncoming,
+          child: FadeTransition(
+            opacity: opacity,
+            child: SlideTransition(position: slide, child: child),
+          ),
+        );
+      },
+      child: activeBar,
+    );
   }
 }
 
